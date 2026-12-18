@@ -9,7 +9,8 @@ import {
   rewardRangeMult,
   rewardGrace,
   hasPaper,
-  paperCooldown,
+  paperCharges,
+  hasTeacherPet,
 } from './rewards.js';
 
 describe('rewards', () => {
@@ -40,13 +41,23 @@ describe('rewards', () => {
     expect(rewardGrace(run)).toBeCloseTo(4.5);
   });
 
-  it('unlocks the paper ball and shortens its cooldown with stacks', () => {
+  it('unlocks the paper ball with two charges per stack', () => {
     const run = createRun();
     expect(hasPaper(run)).toBe(false);
     addReward(run, 'paper');
     expect(hasPaper(run)).toBe(true);
-    const first = paperCooldown(run);
+    expect(paperCharges(run)).toBe(2);
     addReward(run, 'paper');
-    expect(paperCooldown(run)).toBeLessThan(first);
+    expect(paperCharges(run)).toBe(4);
+  });
+
+  it('adds verb rewards', () => {
+    const run = createRun();
+    expect(hasTeacherPet(run)).toBe(false);
+    addReward(run, 'teacherspet');
+    expect(hasTeacherPet(run)).toBe(true);
+    expect(REWARDS.lockerhide.kind).toBe('verb');
+    expect(REWARDS.decoy.kind).toBe('verb');
+    expect(REWARDS.firedrill.kind).toBe('verb');
   });
 });

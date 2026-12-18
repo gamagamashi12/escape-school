@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rankFor, isBetterRank, formatTime, normalizeProgress } from './run.js';
+import { rankFor, isBetterRank, formatTime, normalizeProgress, medalsFor } from './run.js';
 
 describe('run ranking', () => {
   it('awards S only for a clean fast run', () => {
@@ -21,6 +21,33 @@ describe('run ranking', () => {
     expect(isBetterRank('S', 'A')).toBe(true);
     expect(isBetterRank('B', 'A')).toBe(false);
     expect(isBetterRank('A', null)).toBe(true);
+  });
+});
+
+describe('medals', () => {
+  it('awards style medals from run stats', () => {
+    const medals = medalsFor({
+      maxSuspicion: 0.4,
+      rewards: {},
+      gameTime: 300,
+      usedHallPass: false,
+      caught: 0,
+    });
+    expect(medals).toContain('Ghost');
+    expect(medals).toContain('Purist');
+    expect(medals).toContain('Speedrunner');
+    expect(medals).toContain('Untouchable');
+  });
+
+  it('withholds medals for a messy run', () => {
+    const medals = medalsFor({
+      maxSuspicion: 1,
+      rewards: { swift: 2 },
+      gameTime: 900,
+      usedHallPass: true,
+      caught: 2,
+    });
+    expect(medals).toEqual([]);
   });
 });
 

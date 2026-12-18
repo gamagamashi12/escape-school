@@ -24,8 +24,11 @@ You are a student stuck in class. Sneak out of the building without being seen b
 | `C` | Crawl / lie low: crawl under desks and benches; hides you like sneaking |
 | `Space` | Jump, or climb onto nearby furniture (desks, cabinets, trophy cases, bleachers) |
 | `V` | Toggle 3D view and full-map top-down view |
-| `E` | Grab keycards/keys, or talk to a nearby student when prompted |
+| `E` | Grab keycards/keys, talk to a student, or hide in/leave a locker |
 | `Q` | Throw a paper ball — after picking the **Paper Trail** reward |
+| `G` | Throw the ringing decoy phone — after picking **Decoy Phone** |
+| `F` | Trigger the fire drill — after picking **Fire Drill** |
+| `M` | Mute / unmute |
 | `R` | Restart the current level (keeps your reward build) |
 | `Esc` | Pause / resume |
 
@@ -47,7 +50,13 @@ You are a student stuck in class. Sneak out of the building without being seen b
 - **Head Start** — start each room unseen for 3s
 - **Short Sight** — teacher vision range −10%
 - **Hall Pass** — one free save per level
-- **Paper Trail** — `Q` throws a paper ball; nearby teachers investigate
+- **Paper Trail** — 2 paper balls per level; `Q` throws one and teachers investigate the landing spot
+- **Locker Hide** — `E` at a locker hides you completely; an investigating teacher who reaches it will open it
+- **Decoy Phone** — `G` throws a ringing phone; teachers within 7m walk over to investigate
+- **Fire Drill** — `F` once per run freezes every teacher and turns them toward the nearest exit for 6s
+- **Teacher's Pet** — carry books and walk through cones at 35% detection; running or sneaking breaks it
+
+Walking close to two or more moving students now grants **BLENDING** (slower detection). Daily runs use a date-based seed, and every run shows its seed on the results screen. Settings (volumes, sensitivity, invert Y, colorblind cones, shadows, reduce motion) persist between sessions; gamepads are supported.
 
 ### Levels
 
@@ -105,17 +114,24 @@ src/
   engine/             voxel builders, input, camera, collision
   game/
     levels.js         data for all 6 levels (walls, props, doors, NPCs, students)
-    level.js          builds a level scene, doors, exit, cutaway walls
+    level.js          builds a level scene, doors, exit, cutaway walls, merged props
     player.js         movement and animation
     ambient.js        ambient students, chats and bubbles
-    npc.js            vision cones, patrols, distraction, detection
+    npc.js            vision cones, state markers, patrols, distraction
+    npcBrain.js       pure alert/investigate/return/chase state machine
+    navgrid.js        pure 0.5m nav grid, A* pathfinding and smoothing
+    noise.js          pure movement/landing noise rules
     rewards.js        reward definitions, run modifiers, reward choices
-    run.js            rank, progress normalisation, time formatting
+    run.js            rank, medals, progress normalisation, time formatting
     paperball.js      pure paper-ball physics
+    rng.js            seeded RNG and daily seed
+    variants.js       deterministic patrol-timing level variants
+    settings.js       persisted settings model
     detection.js      pure vision / cover / suspicion logic
     layout.js         pure collider/cover computation shared with tests
     hud.js            DOM HUD and screens
-    audio.js          WebAudio sound effects
+    audio.js          WebAudio buses and sound effects
+    music.js          procedural adaptive score
     *.test.js         Vitest tests
 docs/screenshot.png   README screenshot
 CREDITS.md            third-party credits
@@ -123,4 +139,6 @@ CREDITS.md            third-party credits
 
 ### Test suite
 
-`npm test` runs unit tests plus a layout validator for every level: spawn/exit reachability, keycard and boss-key pickup reachability, exit key requirements, reward stacking/choice behavior, run ranking, detection elevation rules, paper-ball physics, and checks that every NPC patrol route and ambient student path stays clear of walls and props.
+`npm test` runs 131 tests: unit tests for collision, elevation-aware detection, reward stacking, paper-ball physics, noise, settings, seeded RNG, level variants, NPC state transitions, and run ranking/medals; a layout validator for every level (spawn/exit reachability, pickups, exit requirements, patrol/student paths); navgrid path tests; and a time-expanded **solvability simulation** that proves every level can be finished with no rewards using sneaking, cover and patrol timing.
+
+Add `?debug` to the URL for an FPS / draw-call / triangle / shader-program overlay. Static props are merged by material, and the expanded hallway renders in **111 draw calls** in the tested 3D view (under the 120-call target).

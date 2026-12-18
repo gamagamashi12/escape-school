@@ -32,6 +32,8 @@ export class Player {
     this.hiddenFlag = false;
     this.hiddenBlend = 0;
     this.reduceMotion = false;
+    this.inLocker = false;
+    this.disguiseWalk = false;
 
     // Floor marker so the player is easy to spot (especially in top view)
     const markerMat = new THREE.MeshBasicMaterial({
@@ -118,6 +120,7 @@ export class Player {
     this.prevStepIndex = 0;
     this.stepped = false;
     this.landedThisFrame = false;
+    this.inLocker = false;
 
     const { legL, legR, armL, armR } = this.parts;
     this.root.position.set(this.x, 0, this.z);
@@ -193,6 +196,17 @@ export class Player {
   update(dt, input, camYaw, world) {
     this.stepped = false;
     this.landedThisFrame = false;
+    if (this.inLocker) {
+      this.velX = 0;
+      this.velZ = 0;
+      this.speed = 0;
+      this.animSpeed = 0;
+      this.moving = false;
+      this.sneaking = false;
+      this.prone = false;
+      this.animate(dt);
+      return;
+    }
     const up = input.down('KeyW') || input.down('ArrowUp');
     const down = input.down('KeyS') || input.down('ArrowDown');
     const left = input.down('KeyA') || input.down('ArrowLeft');
@@ -256,7 +270,7 @@ export class Player {
 
     const len = Math.hypot(mx, mz);
     const hasInput = len > 0;
-    const speed = this.prone ? 1.35 : this.sneaking ? 2.15 : 4.3;
+    const speed = this.prone ? 1.35 : this.sneaking ? 2.15 : this.disguiseWalk ? 2.7 : 4.3;
     this.animBaseSpeed = speed;
     const speedMult = this.speedMult || 1;
     let dirX = 0;

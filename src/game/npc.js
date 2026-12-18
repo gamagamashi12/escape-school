@@ -191,6 +191,10 @@ export class NPC {
     this.brain.resetToCalm();
   }
 
+  fireDrill(yaw, duration = 6) {
+    this.brain.fireDrill(yaw, duration);
+  }
+
   update(dt, ctx) {
     this.brain.update(dt, ctx);
     const b = this.brain;

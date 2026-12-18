@@ -157,7 +157,9 @@ export class HUD {
       </div>
       <div class="hud-top-right">
         <button class="hud-view-btn" data-action="toggle-view" data-el="viewBtn">Top View (V)</button>
-        <div class="hud-chip paper" data-el="paper" style="display:none"><span class="swatch paperball"></span><span data-el="paperText">PAPER READY (Q)</span></div>
+        <div class="hud-chip paper" data-el="paper" style="display:none"><span class="swatch paperball"></span><span data-el="paperText">PAPER ×2 (Q)</span></div>
+        <div class="hud-chip phone" data-el="phone" style="display:none"><span class="swatch phone"></span><span data-el="phoneText">PHONE (G)</span></div>
+        <div class="hud-chip fire" data-el="fire" style="display:none"><span data-el="fireText">FIRE DRILL (F)</span></div>
         <div class="hud-chip keys" data-el="keys" style="display:none"><span class="swatch gold"></span><span data-el="keysText">KEYS 0/3</span></div>
         <div class="hud-chip key" data-el="key" style="display:none"><span class="swatch"></span>KEYCARD</div>
         <div class="hud-chip state" data-el="state" style="display:none">CRAWLING</div>
@@ -168,7 +170,7 @@ export class HUD {
       <div class="hud-lock-hint" data-el="lockHint">Click the game to look around</div>
       <div class="hud-prompt" data-el="prompt"></div>
       <div class="hud-controls">
-        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>V</kbd> view · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
+        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>V</kbd> view · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span><span data-el="phoneControl" style="display:none"> · <kbd>G</kbd> phone</span><span data-el="fireControl" style="display:none"> · <kbd>F</kbd> drill</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
       </div>
     `;
     this.hudEl.querySelectorAll('[data-el]').forEach((el) => {
@@ -251,6 +253,12 @@ export class HUD {
     if (this.els.paperControl) this.els.paperControl.style.display = unlocked ? 'inline' : 'none';
   }
 
+  setVerbHud(paper, phone, fire) {
+    this.setPaperUnlocked(paper);
+    if (this.els.phoneControl) this.els.phoneControl.style.display = phone ? 'inline' : 'none';
+    if (this.els.fireControl) this.els.fireControl.style.display = fire ? 'inline' : 'none';
+  }
+
   showToast(text, duration = 1700) {
     if (!this.els.toast) return;
     clearTimeout(this.toastTimeout);
@@ -270,7 +278,9 @@ export class HUD {
     promptLocked = false,
     showLockHint = false,
     paperUnlocked = false,
-    paperCooldown = 0,
+    paperCharges = 0,
+    phoneCharges = 0,
+    fireDrillLeft = 0,
     hidden = false,
   }) {
     const det = this.els.detection;
@@ -296,10 +306,12 @@ export class HUD {
 
     this.els.paper.style.display = paperUnlocked ? 'flex' : 'none';
     if (paperUnlocked) {
-      this.els.paper.classList.toggle('ready', paperCooldown <= 0);
-      this.els.paperText.textContent =
-        paperCooldown > 0 ? `PAPER ${Math.ceil(paperCooldown)}s` : 'PAPER READY (Q)';
+      this.els.paper.classList.toggle('ready', paperCharges > 0);
+      this.els.paperText.textContent = `PAPER ×${paperCharges} (Q)`;
     }
+    this.els.phone.style.display = phoneCharges > 0 ? 'flex' : 'none';
+    if (phoneCharges > 0) this.els.phoneText.textContent = `PHONE ×${phoneCharges} (G)`;
+    this.els.fire.style.display = fireDrillLeft > 0 ? 'flex' : 'none';
 
     if (prompt) {
       this.els.prompt.textContent = prompt;
@@ -340,6 +352,7 @@ export class HUD {
     this.openScreen(`
       <div class="menu-panel panel">
         <button class="menu-settings-btn" data-action="settings">Settings</button>
+        <button class="menu-daily-btn" data-action="start-daily">Daily Run</button>
         <h1 class="menu-title">School<span>Escape</span></h1>
         <div class="menu-levels">${cards}</div>
       </div>
@@ -601,6 +614,13 @@ export class HUD {
     const rank = stats.rank ?? 'A';
     const caught = stats.caught ?? 0;
     const restarts = stats.restarts ?? 0;
+    const medals = stats.medals || [];
+    const medalsHtml = medals.length
+      ? `<div class="medals">${medals.map((m) => `<span class="medal">${esc(m)}</span>`).join('')}</div>`
+      : '';
+    const seedText = stats.seed
+      ? `<div class="run-seed">${stats.daily ? 'Daily Run · ' : ''}Seed ${stats.seed}</div>`
+      : '';
     const active = stats.activeList || [];
     const rewards = active.length
       ? active
@@ -619,6 +639,8 @@ export class HUD {
           <div class="stat"><div class="stat-val">${restarts}</div><div class="stat-label">Restarts</div></div>
           <div class="stat"><div class="stat-val">${active.reduce((n, r) => n + r.count, 0)}</div><div class="stat-label">Rewards</div></div>
         </div>
+        ${medalsHtml}
+        ${seedText}
         <div class="reward-active"><span class="reward-active-label">BUILD</span>${rewards}</div>
         <div class="btn-row">
           <button class="btn primary" data-action="again">Play Again</button>

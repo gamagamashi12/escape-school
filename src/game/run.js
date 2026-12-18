@@ -15,6 +15,23 @@ export function isBetterRank(candidate, current) {
   return RANK_ORDER.indexOf(candidate) > RANK_ORDER.indexOf(current);
 }
 
+export function medalsFor({
+  maxSuspicion = 1,
+  rewards = {},
+  gameTime = Infinity,
+  usedHallPass = false,
+  caught = 0,
+  practice = false,
+} = {}) {
+  const medals = [];
+  if (maxSuspicion <= 0.5) medals.push('Ghost');
+  const rewardCount = Object.values(rewards).reduce((a, b) => a + b, 0);
+  if (!practice && rewardCount === 0) medals.push('Purist');
+  if (Number.isFinite(gameTime) && gameTime <= 600) medals.push('Speedrunner');
+  if (!usedHallPass && caught === 0) medals.push('Untouchable');
+  return medals;
+}
+
 export function formatTime(seconds) {
   const s = Math.max(0, Math.round(seconds));
   const m = Math.floor(s / 60);

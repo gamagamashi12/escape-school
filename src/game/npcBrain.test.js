@@ -94,6 +94,39 @@ describe('npc brain', () => {
     expect(brain.suspicion).toBeGreaterThanOrEqual(0.2);
   });
 
+  it('a fire drill freezes the NPC and turns it toward the exit', () => {
+    const brain = new NpcBrain(
+      {
+        type: 'patrol',
+        palette: 'teacher',
+        waypoints: [{ x: -5, z: 0 }, { x: 5, z: 0 }],
+        start: { x: 0, z: 0 },
+        speed: 2,
+      },
+      makeGrid()
+    );
+    const ctx = makeCtx({ x: 10, z: 10 });
+    brain.fireDrill(Math.PI / 2, 6);
+    const x0 = brain.x;
+    const z0 = brain.z;
+    runSteps(brain, ctx, 1);
+    expect(Math.hypot(brain.x - x0, brain.z - z0)).toBeLessThan(0.05);
+    expect(Math.sin(brain.yaw)).toBeGreaterThan(0.9);
+    runSteps(brain, ctx, 5.5);
+    expect(brain.drillTimer).toBeLessThanOrEqual(0);
+  });
+
+  it("Teacher's Pet disguise slows detection gain", () => {
+    const plain = new NpcBrain(scanDef(), makeGrid());
+    const disguised = new NpcBrain(scanDef(), makeGrid());
+    const ctx = makeCtx();
+    const disguiseCtx = makeCtx({}, { disguise: true });
+    runSteps(plain, ctx, 0.5);
+    runSteps(disguised, disguiseCtx, 0.5);
+    expect(disguised.suspicion).toBeLessThan(plain.suspicion);
+    expect(disguised.state).not.toBe('alert');
+  });
+
   it('boss chases on alert and gives up after losing sight for 4s', () => {
     const def = scanDef({ palette: 'principal', boss: true });
     const brain = new NpcBrain(def, makeGrid());

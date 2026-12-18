@@ -1,3 +1,5 @@
+import { mulberry32 } from './rng.js';
+
 export const REWARDS = {
   swift: {
     name: 'Swift Soles',
@@ -27,12 +29,42 @@ export const REWARDS = {
   paper: {
     name: 'Paper Trail',
     short: 'PAPER',
-    desc: 'Press Q to throw a paper ball. Nearby teachers turn to investigate.',
+    desc: 'Press Q to throw a paper ball (2 charges per level). Teachers investigate the landing spot.',
+    kind: 'verb',
+  },
+  lockerhide: {
+    name: 'Locker Hide',
+    short: 'LOCKER',
+    desc: 'Press E at a locker to hide inside. You are invisible, but a teacher investigating that spot will open it.',
+    kind: 'verb',
+  },
+  decoy: {
+    name: 'Decoy Phone',
+    short: 'PHONE',
+    desc: 'Press G to throw a ringing phone. Teachers within 7m walk over to investigate. One per level.',
+    kind: 'verb',
+  },
+  firedrill: {
+    name: 'Fire Drill',
+    short: 'FIRE DRILL',
+    desc: 'Press F once per run: every teacher freezes and faces the nearest exit for 6s.',
+    kind: 'verb',
+  },
+  teacherspet: {
+    name: "Teacher's Pet",
+    short: "TEACHER'S PET",
+    desc: 'Carry a stack of books: walking through a cone fills suspicion at ×0.35. Running or sneaking breaks the disguise.',
+    kind: 'verb',
   },
 };
 
-export function createRun({ practice = false } = {}) {
+export function createRun({ practice = false, seed = null, daily = false } = {}) {
+  const runSeed =
+    seed == null ? (Math.floor(Math.random() * 0xffffffff) >>> 0) : Number(seed) >>> 0;
   return {
+    seed: runSeed,
+    daily: !!daily,
+    rng: mulberry32(runSeed),
     rewards: {},
     levelTimes: [],
     caught: 0,
@@ -44,6 +76,8 @@ export function createRun({ practice = false } = {}) {
     gameTime: 0,
     maxSuspicion: 0,
     usedHallPass: false,
+    phoneCharges: 0,
+    fireDrillLeft: 0,
     practice,
   };
 }
@@ -90,6 +124,18 @@ export function hasPaper(run) {
 export function paperCooldown(run) {
   const stacks = run.rewards.paper || 0;
   return stacks ? Math.max(2.8, 5.5 - (stacks - 1) * 0.8) : 0;
+}
+
+export function paperCharges(run) {
+  return (run.rewards.paper || 0) * 2;
+}
+
+export function hasTeacherPet(run) {
+  return (run.rewards.teacherspet || 0) > 0;
+}
+
+export function hasLockerHide(run) {
+  return (run.rewards.lockerhide || 0) > 0;
 }
 
 export function activeRewards(run) {

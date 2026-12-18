@@ -104,6 +104,10 @@ export function sfx(name, volume = 1) {
       case 'step':
         tone(150, 0.035, 'triangle', 0.035, 0, 0, volume);
         break;
+      case 'ring':
+        tone(1200, 0.05, 'sine', 0.05, 0, 0, volume);
+        tone(1500, 0.05, 'sine', 0.045, 0.09, 0, volume);
+        break;
       case 'heartbeat':
         tone(62, 0.09, 'sine', 0.08, 0, 48, volume);
         tone(54, 0.11, 'sine', 0.06, 0.13, 42, volume);

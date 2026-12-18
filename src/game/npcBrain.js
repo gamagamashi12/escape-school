@@ -51,6 +51,8 @@ export class NpcBrain {
     this.pathIndex = 0;
     this.repathTimer = 0;
     this.alertTimer = 0;
+    this.drillTimer = 0;
+    this.drillYaw = 0;
 
     if (this.kind === 'patrol') {
       this.waypoints = def.waypoints;
@@ -78,6 +80,12 @@ export class NpcBrain {
 
   get isCalm() {
     return this.state === this.kind || this.state === 'return';
+  }
+
+  fireDrill(yaw, duration = 6) {
+    this.resetToCalm();
+    this.drillTimer = duration;
+    this.drillYaw = yaw;
   }
 
   resetToCalm() {
@@ -312,6 +320,17 @@ export class NpcBrain {
   }
 
   update(dt, ctx) {
+    if (this.drillTimer > 0) {
+      this.drillTimer -= dt;
+      this.visible = false;
+      this.suspicion = 0;
+      this.caughtPlayer = false;
+      this.chasing = false;
+      this.moving = false;
+      this.currentSpeed += (0 - this.currentSpeed) * (1 - Math.exp(-dt * 10));
+      this.yaw += shortestAngle(this.yaw, this.drillYaw) * Math.min(1, dt * 8);
+      return;
+    }
     const player = ctx.player;
     const result = sensePlayer({
       observer: { x: this.x, z: this.z, yaw: this.yaw },
@@ -319,7 +338,7 @@ export class NpcBrain {
       tallCover: ctx.tallCover || [],
       lowCover: ctx.lowCover || [],
       sneaking: player.sneaking || player.prone,
-      hidden: !!player.seated || !!ctx.grace,
+      hidden: !!player.seated || !!ctx.grace || !!player.inLocker,
       range: this.range,
       halfFov: this.halfFov,
     });
@@ -334,7 +353,11 @@ export class NpcBrain {
         dist: result.dist,
         range: this.range,
         sneaking: player.sneaking || player.prone,
-        rateMult: this.detectMult * (ctx.detectionMult ?? 1),
+        rateMult:
+          this.detectMult *
+          (ctx.detectionMult ?? 1) *
+          (ctx.disguise ? 0.35 : 1) *
+          (ctx.blending ? 0.4 : 1),
       },
       dt
     );

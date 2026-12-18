@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOX, box, makeCheckerTexture, makeLabelMesh } from '../engine/voxel.js';
 import { NPC } from './npc.js';
 import { AmbientStudent } from './ambient.js';
@@ -366,6 +367,7 @@ export class Level {
       this.doorColliderActive = true;
     }
     this.navGrid = gridFromColliders(def, this.colliders);
+    this.lockers = this.colliders.filter((c) => c.top === 2.3 && c.climbable);
     this.npcs = [];
     this.students = [];
     this.items = [];
@@ -376,10 +378,13 @@ export class Level {
     this.wallOccluders = [];
     this.time = 0;
 
+    this.propRoot = new THREE.Group();
+    this.group.add(this.propRoot);
     this.buildFloor();
     this.buildWalls();
     this.buildBlocks();
     for (const prop of def.props || []) this.buildProp(prop);
+    this.mergeStaticProps();
     for (const sign of def.signs || []) this.buildSign(sign);
     if (def.court) this.buildCourt(def.court);
     this.buildExit(def.exit);
@@ -560,52 +565,86 @@ export class Level {
 
   buildProp(prop) {
     const { type, x, z, rot = 0 } = prop;
+    const parent = this.propRoot || this.group;
     switch (type) {
       case 'desk':
-        buildDesk(this.group, x, z);
+        buildDesk(parent, x, z);
         break;
       case 'lockers':
-        buildLockers(this.group, x, z, prop.count ?? 2, prop.color ?? null, rot);
+        buildLockers(parent, x, z, prop.count ?? 2, prop.color ?? null, rot);
         break;
       case 'bench':
-        buildBench(this.group, x, z, prop.w ?? 2.4, prop.color ?? '#a97a4d', rot);
+        buildBench(parent, x, z, prop.w ?? 2.4, prop.color ?? '#a97a4d', rot);
         break;
       case 'bookshelf':
-        buildBookshelf(this.group, x, z, rot);
+        buildBookshelf(parent, x, z, rot);
         break;
       case 'cabinet':
-        buildCabinet(this.group, x, z, rot);
+        buildCabinet(parent, x, z, rot);
         break;
       case 'counter':
-        buildCounter(this.group, x, z, prop.w ?? 7.5, rot);
+        buildCounter(parent, x, z, prop.w ?? 7.5, rot);
         break;
       case 'podium':
-        buildPodium(this.group, x, z, prop.w ?? 2.4, rot);
+        buildPodium(parent, x, z, prop.w ?? 2.4, rot);
         break;
       case 'blackboard':
-        buildBlackboard(this.group, x, z, prop.w ?? 4.6);
+        buildBlackboard(parent, x, z, prop.w ?? 4.6);
         break;
       case 'trophyCase':
-        buildTrophyCase(this.group, x, z, rot);
+        buildTrophyCase(parent, x, z, rot);
         break;
       case 'bleachers':
-        buildBleachers(this.group, prop);
+        buildBleachers(parent, prop);
         break;
       case 'stage':
-        buildStage(this.group, prop);
+        buildStage(parent, prop);
         break;
       case 'flagpole':
-        buildFlagpole(this.group, prop);
+        buildFlagpole(parent, prop);
         break;
       case 'hoop':
-        buildHoop(this.group, prop);
+        buildHoop(parent, prop);
         break;
       case 'plant':
       case 'planter':
-        buildPlanter(this.group, x, z, rot);
+        buildPlanter(parent, x, z, rot);
         break;
       default:
         break;
+    }
+  }
+
+  mergeStaticProps() {
+    if (!this.propRoot) return;
+    this.propRoot.updateMatrixWorld(true);
+    const groups = new Map();
+    this.propRoot.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+      if (!groups.has(key)) groups.set(key, []);
+      const geo = obj.geometry.clone();
+      geo.applyMatrix4(obj.matrixWorld);
+      groups.get(key).push({ mesh: obj, geo, material: obj.material });
+    });
+    this.propRoot.clear();
+    for (const entries of groups.values()) {
+      const merged = mergeGeometries(
+        entries.map((e) => e.geo),
+        false
+      );
+      if (!merged) {
+        for (const e of entries) {
+          this.propRoot.add(e.mesh);
+          e.geo.dispose();
+        }
+        continue;
+      }
+      const mesh = new THREE.Mesh(merged, entries[0].material);
+      mesh.castShadow = entries[0].mesh.castShadow;
+      mesh.receiveShadow = entries[0].mesh.receiveShadow;
+      this.propRoot.add(mesh);
+      for (const e of entries) e.geo.dispose();
     }
   }
 
@@ -709,6 +748,21 @@ export class Level {
     if (idx === -1) return;
     this.group.remove(item.group);
     this.items.splice(idx, 1);
+  }
+
+  getNearbyLocker(x, z, maxDist = 1.3) {
+    let best = null;
+    let bestDist = maxDist;
+    for (const r of this.lockers) {
+      const nx = Math.max(r.x - r.w / 2, Math.min(x, r.x + r.w / 2));
+      const nz = Math.max(r.z - r.d / 2, Math.min(z, r.z + r.d / 2));
+      const d = Math.hypot(x - nx, z - nz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = r;
+      }
+    }
+    return best;
   }
 
   pathDistance(ax, az, bx, bz) {

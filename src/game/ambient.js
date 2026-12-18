@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { box, makeCharacter } from '../engine/voxel.js';
 import { THOUGHTS, makeBubbleSprite, setBubbleText } from './bubbles.js';
+import { hashString, mulberry32 } from './rng.js';
 
 const TOPS = [
   '#2f7de1',
@@ -21,26 +22,6 @@ const SKINS = ['#f0c08a', '#e8b07a', '#d29a6b', '#b97f52', '#8d5a3b', '#f5cfa5']
 const HAIRS = ['#2f2118', '#4a3324', '#1c1c22', '#6b4a35', '#a0703c', '#d9b380', '#8a3b2e'];
 const SHOES = ['#f0f0f0', '#2b2b2b', '#d9534f', '#3b7dd8', '#333a45'];
 const BACKPACKS = ['#ff7a3d', '#e04f5f', '#3fb6c4', '#f0a836', '#7d5fff', null, null, null];
-
-function hashString(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function mulberry32(seed) {
-  let a = seed;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function makePalette(rng) {
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
