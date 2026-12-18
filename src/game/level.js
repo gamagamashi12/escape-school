@@ -3,9 +3,47 @@ import { BOX, box, makeCheckerTexture, makeLabelMesh } from '../engine/voxel.js'
 import { NPC } from './npc.js';
 import { AmbientStudent } from './ambient.js';
 import { WALL_TOP, computeLayout } from './layout.js';
+import { segmentIntersectsRect } from '../engine/collision.js';
+import { hasLineOfSight } from './detection.js';
 
 const WALL_H = 3.2;
+const WALL_CUTAWAY_OPACITY = 0.2;
 const rad = (deg) => (deg * Math.PI) / 180;
+
+let glowTexture = null;
+
+function getGlowTexture() {
+  if (glowTexture) return glowTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  grad.addColorStop(0, 'rgba(255, 240, 170, 0.95)');
+  grad.addColorStop(0.35, 'rgba(255, 210, 80, 0.5)');
+  grad.addColorStop(1, 'rgba(255, 200, 60, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  glowTexture = new THREE.CanvasTexture(canvas);
+  glowTexture.colorSpace = THREE.SRGBColorSpace;
+  return glowTexture;
+}
+
+function makeGlowSprite(color = 0xffd66b, scale = 1.4, opacity = 0.7) {
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: getGlowTexture(),
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  );
+  sprite.scale.set(scale, scale, 1);
+  return sprite;
+}
 
 function buildDesk(parent, x, z) {
   const g = new THREE.Group();
@@ -332,6 +370,8 @@ export class Level {
     this.exitVisuals = null;
     this.door = null;
     this.chatTarget = null;
+    this.chatCandidate = null;
+    this.wallOccluders = [];
     this.time = 0;
 
     this.buildFloor();
@@ -388,30 +428,88 @@ export class Level {
     this.group.add(ground);
   }
 
+  addWallOccluder(rect, entries) {
+    const materials = [];
+    for (const { mesh, color, castShadow = true, receiveShadow = true } of entries) {
+      const material = new THREE.MeshLambertMaterial({
+        color,
+        flatShading: true,
+        transparent: true,
+        opacity: 1,
+      });
+      mesh.material = material;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      materials.push(material);
+    }
+    this.wallOccluders.push({ rect, materials, opacity: 1, target: 1 });
+  }
+
   buildWalls() {
     const mood = this.def.mood;
     for (const w of this.def.walls) {
-      box(this.group, w.x, WALL_H / 2, w.z, w.w, WALL_H, w.d, mood.wall);
-      box(this.group, w.x, WALL_H - 0.08, w.z, w.w + 0.08, 0.16, w.d + 0.08, mood.trim, {
+      const body = box(this.group, w.x, WALL_H / 2, w.z, w.w, WALL_H, w.d, mood.wall);
+      const trim = box(this.group, w.x, WALL_H - 0.08, w.z, w.w + 0.08, 0.16, w.d + 0.08, mood.trim, {
         castShadow: false,
       });
+      this.addWallOccluder(
+        { x: w.x, z: w.z, w: w.w, d: w.d },
+        [
+          { mesh: body, color: mood.wall },
+          { mesh: trim, color: mood.trim, castShadow: false },
+        ]
+      );
     }
   }
 
   buildBlocks() {
     const mood = this.def.mood;
     for (const b of this.def.blocks || []) {
-      box(this.group, b.x, WALL_H / 2, b.z, b.w, WALL_H, b.d, mood.wall);
-      box(this.group, b.x, WALL_H - 0.08, b.z, b.w + 0.08, 0.16, b.d + 0.08, mood.trim, {
+      const body = box(this.group, b.x, WALL_H / 2, b.z, b.w, WALL_H, b.d, mood.wall);
+      const trim = box(this.group, b.x, WALL_H - 0.08, b.z, b.w + 0.08, 0.16, b.d + 0.08, mood.trim, {
         castShadow: false,
       });
       const roofColor = b.roof || '#8fa0b0';
-      box(this.group, b.x, WALL_H + 0.02, b.z, b.w - 1.2, 0.06, b.d - 1.2, roofColor, {
+      const roof = box(this.group, b.x, WALL_H + 0.02, b.z, b.w - 1.2, 0.06, b.d - 1.2, roofColor, {
         castShadow: false,
       });
-      box(this.group, b.x, WALL_H + 0.05, b.z, b.w - 2.4, 0.06, 0.3, '#6f8092', {
+      const roofStripe = box(this.group, b.x, WALL_H + 0.05, b.z, b.w - 2.4, 0.06, 0.3, '#6f8092', {
         castShadow: false,
       });
+      this.addWallOccluder(
+        { x: b.x, z: b.z, w: b.w, d: b.d },
+        [
+          { mesh: body, color: mood.wall },
+          { mesh: trim, color: mood.trim, castShadow: false },
+          { mesh: roof, color: roofColor, castShadow: false },
+          { mesh: roofStripe, color: '#6f8092', castShadow: false },
+        ]
+      );
+    }
+  }
+
+  updateCutaway(camPos, player, dt) {
+    if (!this.wallOccluders.length || !camPos || !player) return;
+    const k = 1 - Math.exp(-dt * 11);
+    for (const occ of this.wallOccluders) {
+      const blocked = segmentIntersectsRect(camPos.x, camPos.z, player.x, player.z, occ.rect);
+      occ.target = blocked ? WALL_CUTAWAY_OPACITY : 1;
+      occ.opacity += (occ.target - occ.opacity) * k;
+      for (const material of occ.materials) {
+        material.opacity = occ.opacity;
+        material.depthWrite = occ.opacity > 0.85;
+      }
+    }
+  }
+
+  resetCutaway() {
+    for (const occ of this.wallOccluders) {
+      occ.opacity = 1;
+      occ.target = 1;
+      for (const material of occ.materials) {
+        material.opacity = 1;
+        material.depthWrite = true;
+      }
     }
   }
 
@@ -548,12 +646,12 @@ export class Level {
       receiveShadow: false,
     });
 
-    const light = new THREE.PointLight(0x4df0a0, 14, 8, 2);
-    light.position.set(0, 2.2, 0);
-    g.add(light);
+    const halo = makeGlowSprite(0x4df0a0, size * 2.4, 0.45);
+    halo.position.set(0, 1.1, 0);
+    g.add(halo);
 
     this.group.add(g);
-    this.exitVisuals = { padMat, glowMat, glow };
+    this.exitVisuals = { padMat, glowMat, glow, halo };
   }
 
   buildItem(itemDef, type) {
@@ -584,10 +682,9 @@ export class Level {
       spin.rotation.z = 0.2;
     }
     group.add(spin);
-
-    const light = new THREE.PointLight(0xffd23f, 4, 4, 2);
-    light.position.set(0, 0.25, 0);
-    group.add(light);
+    const halo = makeGlowSprite(0xffd66b, 1.5, 0.75);
+    halo.position.set(0, 0.05, 0);
+    group.add(halo);
 
     this.group.add(group);
     const item = {
@@ -597,6 +694,7 @@ export class Level {
       type,
       group,
       spin,
+      halo,
       baseY: y,
       phase: Math.random() * Math.PI * 2,
     };
@@ -614,7 +712,9 @@ export class Level {
   distract(x, z, radius = 6) {
     for (const npc of this.npcs) {
       if (npc.boss && npc.chasing) continue;
-      if (Math.hypot(npc.x - x, npc.z - z) <= radius) npc.distract(x, z);
+      if (Math.hypot(npc.x - x, npc.z - z) > radius) continue;
+      const visible = hasLineOfSight(x, z, npc.x, npc.z, this.tallCover, [], false, 0);
+      if (visible) npc.distract(x, z);
     }
   }
 
@@ -652,15 +752,19 @@ export class Level {
     for (const npc of this.npcs) npc.update(dt, fullCtx);
 
     this.chatTarget = null;
+    this.chatCandidate = null;
     let chatDist = Infinity;
+    let talkDist = Infinity;
     for (const student of this.students) {
       student.update(dt, this.time, ctx.player);
-      if (student.chatActive && ctx.player) {
-        const d = Math.hypot(student.x - ctx.player.x, student.z - ctx.player.z);
-        if (d < chatDist) {
-          chatDist = d;
-          this.chatTarget = student;
-        }
+      if (!ctx.player) continue;
+      const d = Math.hypot(student.x - ctx.player.x, student.z - ctx.player.z);
+      if (student.chatActive && d < chatDist) {
+        chatDist = d;
+        this.chatTarget = student;
+      } else if (!student.chatActive && student.canTalk && d < talkDist) {
+        talkDist = d;
+        this.chatCandidate = student;
       }
     }
 
@@ -668,10 +772,12 @@ export class Level {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
       this.exitVisuals.glowMat.opacity = 0.1 + 0.1 * pulse;
       this.exitVisuals.padMat.emissiveIntensity = 0.7 + 0.5 * pulse;
+      if (this.exitVisuals.halo) this.exitVisuals.halo.material.opacity = 0.32 + 0.16 * pulse;
     }
     for (const item of this.items) {
       item.group.position.y = item.baseY + Math.sin(this.time * 3 + item.phase) * 0.08;
       item.spin.rotation.y += dt * 2;
+      if (item.halo) item.halo.material.opacity = 0.58 + 0.2 * Math.sin(this.time * 4 + item.phase);
     }
   }
 

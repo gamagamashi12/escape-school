@@ -368,8 +368,22 @@ export class HUD {
         <p class="subtitle">${esc(def.objective)}</p>
         <div class="btn-row">
           <button class="btn primary" data-action="resume">Resume</button>
-          <button class="btn" data-action="retry">Restart</button>
-          <button class="btn danger" data-action="menu">Main Menu</button>
+          <button class="btn" data-action="retry">Restart Level</button>
+          <button class="btn danger" data-action="quit-run">Quit Run</button>
+        </div>
+      </div>
+    `);
+  }
+
+  showQuitConfirm(def) {
+    this.openScreen(`
+      <div class="panel">
+        <div class="eyebrow">${esc(def.label)}</div>
+        <h2 class="title voxel-red">Quit Run?</h2>
+        <p class="subtitle">Your rewards, run time and this attempt will be lost. Unlocked levels stay saved.</p>
+        <div class="btn-row">
+          <button class="btn primary" data-action="resume">Keep Playing</button>
+          <button class="btn danger" data-action="menu">Quit Run</button>
         </div>
       </div>
     `);
@@ -389,7 +403,7 @@ export class HUD {
     `);
   }
 
-  showRewards(def, nextDef, choices, activeList = [], clearTime = 0) {
+  showRewards(def, nextDef, choices, activeList = [], clearTime = 0, practice = false) {
     const cards = choices
       .map((id) => {
         const reward = REWARDS[id];
@@ -410,9 +424,9 @@ export class HUD {
 
     this.openScreen(`
       <div class="panel wide reward-panel">
-        <div class="eyebrow">${esc(def.label)} · CLEARED IN ${clearTime.toFixed(1)}S</div>
+        <div class="eyebrow">${practice ? 'PRACTICE · ' : ''}${esc(def.label)} · CLEARED IN ${clearTime.toFixed(1)}S</div>
         <h2 class="title voxel-green">Door Open</h2>
-        <p class="subtitle">${esc(def.completeText || 'You slipped out.')} The next door connects to <strong>${esc(nextDef.name)}</strong>. Choose one reward to carry through the rest of the run.</p>
+        <p class="subtitle">${esc(def.completeText || 'You slipped out.')} The next door connects to <strong>${esc(nextDef.name)}</strong>. ${practice ? 'Practice run — no rank will be recorded.' : 'Choose one reward to carry through the rest of the run.'}</p>
         <div class="reward-grid">${cards}</div>
         <div class="reward-active"><span class="reward-active-label">ACTIVE</span>${active}</div>
         <div class="btn-row">
@@ -435,10 +449,25 @@ export class HUD {
     this.screenEl.classList.add('blackout');
   }
 
+  showPracticeClear(def, clearTime = 0) {
+    this.openScreen(`
+      <div class="panel">
+        <div class="eyebrow">Practice · ${esc(def.label)}</div>
+        <h2 class="title voxel-green">Level Clear</h2>
+        <p class="subtitle">${esc(def.completeText || 'You slipped out.')} Clear time ${clearTime.toFixed(1)}s. Practice runs do not award a rank or record a run time.</p>
+        <div class="btn-row">
+          <button class="btn primary" data-action="again">Play Full Run</button>
+          <button class="btn" data-action="menu">Main Menu</button>
+        </div>
+      </div>
+    `);
+  }
+
   showWin(stats = {}) {
     const time = stats.time ?? 0;
     const rank = stats.rank ?? 'A';
     const caught = stats.caught ?? 0;
+    const restarts = stats.restarts ?? 0;
     const active = stats.activeList || [];
     const rewards = active.length
       ? active
@@ -454,6 +483,7 @@ export class HUD {
           <div class="stat"><div class="stat-val">${esc(rank)}</div><div class="stat-label">Rank</div></div>
           <div class="stat"><div class="stat-val">${Math.round(time)}s</div><div class="stat-label">Run Time</div></div>
           <div class="stat"><div class="stat-val">${caught}</div><div class="stat-label">Caught</div></div>
+          <div class="stat"><div class="stat-val">${restarts}</div><div class="stat-label">Restarts</div></div>
           <div class="stat"><div class="stat-val">${active.reduce((n, r) => n + r.count, 0)}</div><div class="stat-label">Rewards</div></div>
         </div>
         <div class="reward-active"><span class="reward-active-label">BUILD</span>${rewards}</div>

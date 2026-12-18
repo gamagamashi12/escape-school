@@ -128,6 +128,7 @@ export class AmbientStudent {
     this.bubble = null;
     this.chat = def.chat || null;
     this.chatActive = false;
+    this.canTalk = false;
     this.chatCooldown = rng() * 1.5;
     this.chatLine = 0;
     this.chatLineTimer = 0;
@@ -235,8 +236,19 @@ export class AmbientStudent {
     bubble.visible = true;
   }
 
+  startChat() {
+    if (!this.chat || this.chatActive) return false;
+    this.chatActive = true;
+    this.canTalk = false;
+    this.chatLine = 0;
+    this.chatLineTimer = 0;
+    this.showChatLine();
+    return true;
+  }
+
   updateBubble(dt, player) {
     if (this.chat) {
+      this.canTalk = false;
       if (!player) return;
       const radius = this.chat.radius ?? 2.2;
       const dist = Math.hypot(player.x - this.x, player.z - this.z);
@@ -256,17 +268,7 @@ export class AmbientStudent {
         }
         return;
       }
-      this.chatCooldown -= dt;
-      if (
-        this.chatCooldown <= 0 &&
-        dist < radius &&
-        (player.speed < 2.8 || dist < 1.5)
-      ) {
-        this.chatActive = true;
-        this.chatLine = 0;
-        this.chatLineTimer = 0;
-        this.showChatLine();
-      }
+      this.canTalk = dist < radius && !player.seated;
       return;
     }
 

@@ -12,12 +12,15 @@ export function inVisionCone(ox, oz, yaw, tx, tz, range, halfFov) {
   return dot >= Math.cos(halfFov);
 }
 
-export function hasLineOfSight(ox, oz, tx, tz, tallCover, lowCover, sneaking) {
+export function hasLineOfSight(ox, oz, tx, tz, tallCover, lowCover, sneaking, targetY = 0) {
+  const footY = targetY + 0.5;
   for (const r of tallCover) {
+    if (r.top !== undefined && r.top <= footY) continue;
     if (segmentIntersectsRect(ox, oz, tx, tz, r)) return false;
   }
-  if (sneaking) {
+  if (sneaking && targetY <= 0.2) {
     for (const r of lowCover) {
+      if (r.top !== undefined && r.top <= footY) continue;
       if (segmentIntersectsRect(ox, oz, tx, tz, r)) return false;
     }
   }
@@ -38,10 +41,31 @@ export function sensePlayer({
   const dz = target.z - observer.z;
   const dist = Math.hypot(dx, dz);
   if (hidden) return { visible: false, dist };
-  if (!inVisionCone(observer.x, observer.z, observer.yaw, target.x, target.z, range, halfFov)) {
+  const targetY = target.y ?? 0;
+  const effectiveRange = range * (1 + 0.15 * Math.min(Math.max(targetY, 0), 2));
+  if (
+    !inVisionCone(
+      observer.x,
+      observer.z,
+      observer.yaw,
+      target.x,
+      target.z,
+      effectiveRange,
+      halfFov
+    )
+  ) {
     return { visible: false, dist };
   }
-  const visible = hasLineOfSight(observer.x, observer.z, target.x, target.z, tallCover, lowCover, sneaking);
+  const visible = hasLineOfSight(
+    observer.x,
+    observer.z,
+    target.x,
+    target.z,
+    tallCover,
+    lowCover,
+    sneaking,
+    targetY
+  );
   return { visible, dist };
 }
 

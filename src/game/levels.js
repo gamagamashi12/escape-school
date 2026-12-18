@@ -18,7 +18,9 @@ export const LEVELS = [
       hemiSky: '#ffffff',
       hemiGround: '#8a7a5c',
     },
-    camPitch: 0.95,
+    camPitch: 1.15,
+    camDist: 11,
+    camYawOffset: -0.12,
     spawn: { x: 2, z: 5.1, yaw: Math.PI, seated: true },
     floor: { x: 0, z: 0, w: 18.8, d: 14.8 },
     walls: [

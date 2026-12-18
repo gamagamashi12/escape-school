@@ -1,0 +1,30 @@
+const RANK_ORDER = ['C', 'B', 'A', 'S'];
+
+export function rankFor({ time = 0, caught = 0, restarts = 0, practice = false }) {
+  if (practice) return null;
+  const penalty = Math.max(0, time) + caught * 90 + restarts * 20;
+  if (caught === 0 && penalty <= 420) return 'S';
+  if (penalty <= 600) return 'A';
+  if (penalty <= 780) return 'B';
+  return 'C';
+}
+
+export function isBetterRank(candidate, current) {
+  if (!candidate) return false;
+  if (!current) return true;
+  return RANK_ORDER.indexOf(candidate) > RANK_ORDER.indexOf(current);
+}
+
+export function formatTime(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m}:${String(s % 60).padStart(2, '0')}` : `${s}s`;
+}
+
+export function normalizeProgress(data) {
+  const unlocked = Math.max(1, Math.min(6, Number(data?.unlocked) || 1));
+  const bestRank = RANK_ORDER.includes(data?.bestRank) ? data.bestRank : null;
+  const rawTime = Number(data?.bestTime);
+  const bestTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : null;
+  return { unlocked, bestRank, bestTime };
+}

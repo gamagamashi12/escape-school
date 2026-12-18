@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { raycastRects } from './collision.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
-const WALL_CLEAR_HEIGHT = 3.25;
+const WALL_CLEAR_HEIGHT = 3.2 + 0.6;
 
 export class ThirdPersonCamera {
   constructor(camera, input) {
@@ -41,7 +41,7 @@ export class ThirdPersonCamera {
         const frac = hit / horizontal;
         const yAtHit = this.look.y + (desiredY - this.look.y) * frac;
         if (yAtHit < WALL_CLEAR_HEIGHT) {
-          const safeH = Math.max(1.0, hit - 0.35);
+          const safeH = Math.max(1.0, hit - 0.45);
           const scale = safeH / horizontal;
           camHoriz = safeH;
           // keep the camera high when it has to pull in close to a wall

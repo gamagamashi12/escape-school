@@ -88,6 +88,85 @@ describe('line of sight and cover', () => {
     });
     expect(res.visible).toBe(true);
   });
+
+  it('standing on a tall cabinet in the open is visible', () => {
+    const cabinet = { x: 0, z: 4, w: 1, d: 1, top: 2.0 };
+    const res = sensePlayer({
+      observer,
+      target: { x: 0, z: 4, y: 2.0 },
+      tallCover: [cabinet],
+      lowCover: [],
+      sneaking: false,
+      range: 8,
+      halfFov: 0.8,
+    });
+    expect(res.visible).toBe(true);
+  });
+
+  it('standing on a desk while sneaking is visible', () => {
+    const desk = { x: 0, z: 4, w: 1, d: 1, top: 0.9 };
+    const res = sensePlayer({
+      observer,
+      target: { x: 0, z: 4, y: 0.9 },
+      tallCover: [],
+      lowCover: [desk],
+      sneaking: true,
+      range: 8,
+      halfFov: 0.8,
+    });
+    expect(res.visible).toBe(true);
+  });
+
+  it('crawling under a desk is still hidden', () => {
+    const desk = { x: 0, z: 4, w: 1, d: 1, top: 0.9 };
+    const res = sensePlayer({
+      observer,
+      target: { x: 0, z: 4, y: 0 },
+      tallCover: [],
+      lowCover: [desk],
+      sneaking: true,
+      range: 8,
+      halfFov: 0.8,
+    });
+    expect(res.visible).toBe(false);
+  });
+
+  it('standing behind a tall cabinet is still hidden', () => {
+    const cabinet = { x: 0, z: 2, w: 1, d: 1, top: 2.3 };
+    const res = sensePlayer({
+      observer,
+      target: { x: 0, z: 4, y: 0 },
+      tallCover: [cabinet],
+      lowCover: [],
+      sneaking: false,
+      range: 8,
+      halfFov: 0.8,
+    });
+    expect(res.visible).toBe(false);
+  });
+
+  it('elevation extends the effective spotting range', () => {
+    const ground = sensePlayer({
+      observer,
+      target: { x: 0, z: 9, y: 0 },
+      tallCover: [],
+      lowCover: [],
+      sneaking: false,
+      range: 8,
+      halfFov: 0.8,
+    });
+    const elevated = sensePlayer({
+      observer,
+      target: { x: 0, z: 9, y: 2 },
+      tallCover: [],
+      lowCover: [],
+      sneaking: false,
+      range: 8,
+      halfFov: 0.8,
+    });
+    expect(ground.visible).toBe(false);
+    expect(elevated.visible).toBe(true);
+  });
 });
 
 describe('suspicion meter', () => {

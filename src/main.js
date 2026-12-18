@@ -20,8 +20,11 @@ import {
   paperCooldown,
   activeRewards,
 } from './game/rewards.js';
+import { rankFor, isBetterRank, normalizeProgress } from './game/run.js';
+import { stepPaperBall } from './game/paperball.js';
 
-const STORAGE_KEY = 'voxel-school-escape-progress-v1';
+const STORAGE_KEY = 'voxel-school-escape-progress-v2';
+const LEGACY_STORAGE_KEY = 'voxel-school-escape-progress-v1';
 
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -75,19 +78,24 @@ let pendingNext = -1;
 let transitionTimer = 0;
 let paperCooldownLeft = 0;
 let paperBall = null;
+let bossWait = 0;
 const PAPER_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
 const PAPER_MAT = new THREE.MeshLambertMaterial({ color: '#f4f1e8' });
 
 function loadProgress() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { unlocked: 1 };
-    const data = JSON.parse(raw);
-    const unlocked = Math.max(1, Math.min(LEVELS.length, Number(data.unlocked) || 1));
-    return { unlocked };
+    if (raw) return normalizeProgress(JSON.parse(raw));
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy) {
+      const migrated = normalizeProgress(JSON.parse(legacy));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
   } catch {
-    return { unlocked: 1 };
+    // Storage may be unavailable; start fresh.
   }
+  return { unlocked: 1, bestRank: null, bestTime: null };
 }
 
 function saveProgress() {
@@ -119,6 +127,7 @@ function handleAction(action, data) {
       resume();
       break;
     case 'retry':
+      run.restarts += 1;
       startLevel(currentIndex, { keepRun: true });
       break;
     case 'next':
@@ -134,6 +143,12 @@ function handleAction(action, data) {
       beginTransition(currentIndex + 1);
       break;
     }
+    case 'quit-run':
+      if (mode === 'paused') {
+        lastPauseTime = performance.now();
+        hud.showQuitConfirm(LEVELS[currentIndex]);
+      }
+      break;
     case 'menu':
       showMenu();
       break;
@@ -191,7 +206,7 @@ function disposeLevel() {
 
 function startLevel(index, { keepRun = false } = {}) {
   if (index < 0 || index >= LEVELS.length || index >= progress.unlocked) return;
-  if (!keepRun) run = createRun();
+  if (!keepRun) run = createRun({ practice: index > 0 });
   currentIndex = index;
   const def = LEVELS[index];
 
@@ -217,14 +232,19 @@ function startLevel(index, { keepRun = false } = {}) {
   }
   run.grace = rewardGrace(run);
   run.hallPassLeft = run.rewards.hallpass || 0;
-  run.levelStart = performance.now();
+  run.levelTime = 0;
   paperCooldownLeft = 0;
+  bossWait = 0;
 
   viewMode = 'third';
   activeCamera = camera;
   fitTopCamera(def);
   input.allowLock = true;
-  camRig.reset(def.spawn.yaw + Math.PI, def.camPitch ?? 0.95);
+  camRig.dist = def.camDist ?? 7.4;
+  camRig.reset(
+    def.spawn.yaw + Math.PI + (def.camYawOffset ?? 0),
+    def.camPitch ?? 0.95
+  );
   input.reset();
   input.enabled = true;
   wasSpotted = false;
@@ -289,21 +309,25 @@ function throwPaper() {
 function updatePaperBall(dt) {
   if (!paperBall || !level) return;
   const b = paperBall;
-  b.vy -= 14 * dt;
-  b.x += b.vx * dt;
-  b.z += b.vz * dt;
-  b.y += b.vy * dt;
-  b.life -= dt;
+  const step = stepPaperBall(b, dt, level.tallCover);
+  b.x = step.ball.x;
+  b.y = step.ball.y;
+  b.z = step.ball.z;
+  b.vx = step.ball.vx;
+  b.vy = step.ball.vy;
+  b.vz = step.ball.vz;
+  b.life = step.ball.life;
   b.mesh.position.set(b.x, b.y, b.z);
   b.mesh.rotation.x += dt * 9;
   b.mesh.rotation.z += dt * 6;
-  if (b.y <= 0.08 || b.life <= 0) {
-    const x = b.x;
-    const z = b.z;
+  if (step.landed) {
+    const x = step.x;
+    const z = step.z;
     scene.remove(b.mesh);
     paperBall = null;
     level.distract(x, z, 6.5);
-    if (b.y <= 0.08) sfx('pickup');
+    const distToPlayer = Math.hypot(player.x - x, player.z - z);
+    sfx('land', Math.max(0.12, 1 - distToPlayer / 14));
   }
 }
 
@@ -403,12 +427,12 @@ function toggleView() {
     input.releaseLock();
     input.consumeMouse();
     fitTopCamera(LEVELS[currentIndex]);
+    if (level) level.resetCutaway();
   } else {
     viewMode = 'third';
     activeCamera = camera;
     input.allowLock = true;
     input.consumeMouse();
-    camRig.initialized = false;
     input.requestLock();
   }
   hud.setViewMode(viewMode);
@@ -419,6 +443,7 @@ function caught() {
   if (mode !== 'playing') return;
   if (run.hallPassLeft > 0) {
     run.hallPassLeft -= 1;
+    run.usedHallPass = true;
     run.grace = Math.max(run.grace, 1.6);
     for (const npc of level.npcs) npc.suspicion = 0;
     wasSpotted = false;
@@ -433,7 +458,12 @@ function caught() {
     player.prone = false;
     player.seated = false;
     player.yaw = def.spawn.yaw;
-    camRig.reset(def.spawn.yaw + Math.PI, def.camPitch ?? 0.95);
+    bossWait = 0;
+    camRig.dist = def.camDist ?? 7.4;
+    camRig.reset(
+      def.spawn.yaw + Math.PI + (def.camYawOffset ?? 0),
+      def.camPitch ?? 0.95
+    );
     clearPaperBall();
     hud.showToast('HALL PASS USED — ONE FREE SAVE', 2200);
     sfx('alert');
@@ -454,7 +484,7 @@ function completeLevel() {
   if (mode !== 'playing') return;
   const def = LEVELS[currentIndex];
   const isLast = currentIndex === LEVELS.length - 1;
-  const clearTime = Math.max(0, (performance.now() - run.levelStart) / 1000);
+  const clearTime = run.levelTime;
   run.levelTimes.push({ name: def.name, time: clearTime });
   if (progress.unlocked < currentIndex + 2) {
     progress.unlocked = Math.min(LEVELS.length, currentIndex + 2);
@@ -467,20 +497,27 @@ function completeLevel() {
   clearPaperBall();
   if (isLast) {
     mode = 'win';
+    if (run.practice) {
+      sfx('complete');
+      hud.showPracticeClear(def, clearTime);
+      return;
+    }
     sfx('win');
-    const total = run.levelTimes.reduce((sum, l) => sum + l.time, 0);
-    const rank =
-      run.caught === 0 && total <= 420
-        ? 'S'
-        : run.caught === 0 && total <= 600
-          ? 'A'
-          : total <= 780
-            ? 'B'
-            : 'C';
+    const total = run.gameTime;
+    const rank = rankFor({ time: total, caught: run.caught, restarts: run.restarts });
+    const bestRank = isBetterRank(rank, progress.bestRank) ? rank : progress.bestRank;
+    const bestTime =
+      progress.bestTime == null || total < progress.bestTime ? total : progress.bestTime;
+    if (bestRank !== progress.bestRank || bestTime !== progress.bestTime) {
+      progress.bestRank = bestRank;
+      progress.bestTime = bestTime;
+      saveProgress();
+    }
     hud.showWin({
       time: total,
       rank,
       caught: run.caught,
+      restarts: run.restarts,
       activeList: activeRewards(run),
     });
   } else {
@@ -488,15 +525,19 @@ function completeLevel() {
     sfx('complete');
     const next = LEVELS[currentIndex + 1];
     const choices = chooseRewards(run.rewards, 3);
-    hud.showRewards(def, next, choices, activeRewards(run), clearTime);
+    hud.showRewards(def, next, choices, activeRewards(run), clearTime, run.practice);
   }
 }
 
 function updatePlaying(dt) {
   if (input.pressedOnce('KeyR')) {
-    startLevel(currentIndex);
+    run.restarts += 1;
+    startLevel(currentIndex, { keepRun: true });
     return;
   }
+
+  run.gameTime += dt;
+  run.levelTime += dt;
 
   if (input.pressedOnce('KeyV')) toggleView();
 
@@ -514,6 +555,7 @@ function updatePlaying(dt) {
   } else {
     player.update(dt, input, camRig.yaw, world);
     camRig.update(dt, player, level.tallCover);
+    level.updateCutaway(camera.position, player, dt);
   }
 
   // items (keycard / boss keys)
@@ -527,12 +569,18 @@ function updatePlaying(dt) {
       nearestDist = d;
     }
   }
-  if (nearestItem && input.pressedOnce('KeyE')) {
+  const interactPressed = input.pressedOnce('KeyE');
+  if (nearestItem && interactPressed) {
     level.collectItem(nearestItem);
     if (nearestItem.type === 'keycard') player.hasKey = true;
     else player.keys += 1;
     nearestItem = null;
     sfx('pickup');
+  } else if (interactPressed && level.chatCandidate && !player.seated) {
+    level.chatCandidate.startChat();
+    level.chatTarget = level.chatCandidate;
+    level.chatCandidate = null;
+    sfx('ui');
   }
 
   const ex = def.exit;
@@ -579,18 +627,34 @@ function updatePlaying(dt) {
   });
 
   if (run.grace <= 0) {
+    let bossBelowPlayer = false;
     for (const npc of level.npcs) {
-      if (npc.boss && Math.hypot(player.x - npc.x, player.z - npc.z) < 0.85 && player.y < 1.6) {
+      if (!npc.boss) continue;
+      const d = Math.hypot(player.x - npc.x, player.z - npc.z);
+      if (d < 0.85 && player.y < 1.15) {
         caught();
         return;
       }
+      if (d < 1.25 && player.y >= 1.15) bossBelowPlayer = true;
     }
+    if (bossBelowPlayer) {
+      bossWait += dt;
+      if (bossWait >= 1.5) {
+        caught();
+        return;
+      }
+    } else {
+      bossWait = 0;
+    }
+  } else {
+    bossWait = 0;
   }
 
   let maxSusp = 0;
   for (const npc of level.npcs) {
     if (npc.suspicion > maxSusp) maxSusp = npc.suspicion;
   }
+  if (maxSusp > run.maxSuspicion) run.maxSuspicion = maxSusp;
   if (maxSusp > 0.22 && !wasSpotted) {
     sfx('alert');
     wasSpotted = true;
@@ -619,6 +683,8 @@ function updatePlaying(dt) {
     promptLocked = true;
   } else if (climbTarget) {
     prompt = 'SPACE to climb';
+  } else if (level.chatCandidate) {
+    prompt = 'Press E to talk';
   } else if (level.chatTarget) {
     prompt = 'Move away to end the conversation';
   }

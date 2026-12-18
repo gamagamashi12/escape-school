@@ -642,7 +642,8 @@ body,
 .stats {
   display: flex;
   justify-content: center;
-  gap: 28px;
+  flex-wrap: wrap;
+  gap: 14px 26px;
   margin: 14px 0 4px;
 }
 .stat .stat-val {

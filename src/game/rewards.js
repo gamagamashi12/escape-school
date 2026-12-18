@@ -31,14 +31,20 @@ export const REWARDS = {
   },
 };
 
-export function createRun() {
+export function createRun({ practice = false } = {}) {
   return {
     rewards: {},
     levelTimes: [],
     caught: 0,
+    restarts: 0,
     grace: 0,
     hallPassLeft: 0,
     levelStart: 0,
+    levelTime: 0,
+    gameTime: 0,
+    maxSuspicion: 0,
+    usedHallPass: false,
+    practice,
   };
 }
 

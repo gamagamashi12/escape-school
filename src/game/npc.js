@@ -262,7 +262,7 @@ export class NPC {
 
     const result = sensePlayer({
       observer: { x: this.x, z: this.z, yaw: this.yaw },
-      target: { x: ctx.player.x, z: ctx.player.z },
+      target: { x: ctx.player.x, z: ctx.player.z, y: ctx.player.y },
       tallCover: ctx.tallCover,
       lowCover: ctx.lowCover,
       sneaking: ctx.player.sneaking || ctx.player.prone,
