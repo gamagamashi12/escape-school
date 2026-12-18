@@ -1,0 +1,93 @@
+export const REWARDS = {
+  swift: {
+    name: 'Swift Soles',
+    short: 'SWIFT',
+    desc: '+12% movement speed. Stacks.',
+  },
+  ghost: {
+    name: 'Ghost Steps',
+    short: 'GHOST',
+    desc: 'Teachers fill detection 18% slower. Stacks.',
+  },
+  headstart: {
+    name: 'Head Start',
+    short: 'HEAD START',
+    desc: 'Start each level unseen for 3s. Extra picks add 1.5s.',
+  },
+  scout: {
+    name: 'Short Sight',
+    short: 'SCOUT',
+    desc: 'Teacher vision range shrinks 10%. Stacks.',
+  },
+  hallpass: {
+    name: 'Hall Pass',
+    short: 'HALL PASS',
+    desc: 'One free save per level: respawn at the entrance instead of getting caught.',
+  },
+  paper: {
+    name: 'Paper Trail',
+    short: 'PAPER',
+    desc: 'Press Q to throw a paper ball. Nearby teachers turn to investigate.',
+  },
+};
+
+export function createRun() {
+  return {
+    rewards: {},
+    levelTimes: [],
+    caught: 0,
+    grace: 0,
+    hallPassLeft: 0,
+    levelStart: 0,
+  };
+}
+
+export function chooseRewards(owned, count = 3, rng = Math.random) {
+  const pool = Object.keys(REWARDS);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  // Prefer rewards the player has not stacked yet, then fill with owned ones.
+  const unowned = pool.filter((id) => !owned[id]);
+  const ownedIds = pool.filter((id) => owned[id]);
+  return [...unowned, ...ownedIds].slice(0, Math.min(count, pool.length));
+}
+
+export function addReward(run, id) {
+  if (!REWARDS[id]) return false;
+  run.rewards[id] = (run.rewards[id] || 0) + 1;
+  return true;
+}
+
+export function rewardSpeedMult(run) {
+  return 1 + 0.12 * (run.rewards.swift || 0);
+}
+
+export function rewardDetectMult(run) {
+  return Math.max(0.45, 1 - 0.18 * (run.rewards.ghost || 0));
+}
+
+export function rewardRangeMult(run) {
+  return Math.max(0.6, 1 - 0.1 * (run.rewards.scout || 0));
+}
+
+export function rewardGrace(run) {
+  const stacks = run.rewards.headstart || 0;
+  return stacks ? 3 + (stacks - 1) * 1.5 : 0;
+}
+
+export function hasPaper(run) {
+  return (run.rewards.paper || 0) > 0;
+}
+
+export function paperCooldown(run) {
+  const stacks = run.rewards.paper || 0;
+  return stacks ? Math.max(2.8, 5.5 - (stacks - 1) * 0.8) : 0;
+}
+
+export function activeRewards(run) {
+  return Object.keys(run.rewards)
+    .filter((id) => run.rewards[id] > 0)
+    .map((id) => ({ id, count: run.rewards[id], ...REWARDS[id] }));
+}

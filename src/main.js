@@ -1,0 +1,695 @@
+import * as THREE from 'three';
+import { Input } from './engine/input.js';
+import { ThirdPersonCamera } from './engine/camera.js';
+import { PALETTES, makeCharacter } from './engine/voxel.js';
+import { Player } from './game/player.js';
+import { Level } from './game/level.js';
+import { LEVELS } from './game/levels.js';
+import { HUD } from './game/hud.js';
+import { sfx } from './game/audio.js';
+import {
+  REWARDS,
+  createRun,
+  chooseRewards,
+  addReward,
+  rewardSpeedMult,
+  rewardDetectMult,
+  rewardRangeMult,
+  rewardGrace,
+  hasPaper,
+  paperCooldown,
+  activeRewards,
+} from './game/rewards.js';
+
+const STORAGE_KEY = 'voxel-school-escape-progress-v1';
+
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 160);
+const input = new Input(canvas);
+const camRig = new ThirdPersonCamera(camera, input);
+const player = new Player();
+
+const topCamera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 140);
+topCamera.up.set(0, 0, -1);
+let activeCamera = camera;
+let viewMode = 'third';
+
+function fitTopCamera(def) {
+  const f = def.floor;
+  const aspect = Math.max(0.1, window.innerWidth / window.innerHeight);
+  const pad = 2.6;
+  const needW = f.w + pad * 2;
+  const needH = f.d + pad * 2;
+  let worldH = needH;
+  let worldW = worldH * aspect;
+  if (worldW < needW) {
+    worldW = needW;
+    worldH = worldW / aspect;
+  }
+  topCamera.left = -worldW / 2;
+  topCamera.right = worldW / 2;
+  topCamera.top = worldH / 2;
+  topCamera.bottom = -worldH / 2;
+  topCamera.position.set(f.x, 48, f.z);
+  topCamera.lookAt(f.x, 0, f.z);
+  topCamera.updateProjectionMatrix();
+}
+
+let mode = 'menu';
+let currentIndex = 0;
+let scene = null;
+let level = null;
+let world = null;
+let menuStudent = null;
+let menuClock = 0;
+let wasSpotted = false;
+let lastPauseTime = 0;
+let run = createRun();
+let pendingNext = -1;
+let transitionTimer = 0;
+let paperCooldownLeft = 0;
+let paperBall = null;
+const PAPER_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+const PAPER_MAT = new THREE.MeshLambertMaterial({ color: '#f4f1e8' });
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { unlocked: 1 };
+    const data = JSON.parse(raw);
+    const unlocked = Math.max(1, Math.min(LEVELS.length, Number(data.unlocked) || 1));
+    return { unlocked };
+  } catch {
+    return { unlocked: 1 };
+  }
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+  } catch {
+    // Storage may be unavailable (private mode); progress just won't persist.
+  }
+}
+
+let progress = loadProgress();
+
+const hud = new HUD({
+  onAction: (action, data) => handleAction(action, data),
+});
+
+input.onLockLost = () => {
+  if (mode === 'playing' && viewMode === 'third') pause();
+};
+
+function handleAction(action, data) {
+  switch (action) {
+    case 'start': {
+      const i = Number(data.level) || 0;
+      if (i < progress.unlocked) startLevel(i);
+      break;
+    }
+    case 'resume':
+      resume();
+      break;
+    case 'retry':
+      startLevel(currentIndex, { keepRun: true });
+      break;
+    case 'next':
+      startLevel(Math.min(currentIndex + 1, LEVELS.length - 1), { keepRun: true });
+      break;
+    case 'reward': {
+      const id = data.reward;
+      if (!REWARDS[id] || mode !== 'reward') break;
+      addReward(run, id);
+      run.pendingToast = `${REWARDS[id].name} acquired`;
+      hud.setRewards(activeRewards(run));
+      hud.setPaperUnlocked(hasPaper(run));
+      beginTransition(currentIndex + 1);
+      break;
+    }
+    case 'menu':
+      showMenu();
+      break;
+    case 'again':
+      startLevel(0);
+      break;
+    case 'toggle-view':
+      toggleView();
+      break;
+    default:
+      break;
+  }
+}
+
+function addLights(targetScene, def) {
+  const mood = def.mood;
+  const hemi = new THREE.HemisphereLight(
+    mood.hemiSky || '#ffffff',
+    mood.hemiGround || '#7a7a6a',
+    mood.hemiIntensity ?? 1.3
+  );
+  targetScene.add(hemi);
+
+  const sun = new THREE.DirectionalLight('#fff6e0', mood.sunIntensity ?? 2.1);
+  sun.position.set(10, 30, 13);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -34;
+  sun.shadow.camera.right = 34;
+  sun.shadow.camera.top = 34;
+  sun.shadow.camera.bottom = -34;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 80;
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.02;
+  targetScene.add(sun);
+  targetScene.add(sun.target);
+}
+
+function clearPaperBall() {
+  if (!paperBall) return;
+  if (scene) scene.remove(paperBall.mesh);
+  paperBall = null;
+}
+
+function disposeLevel() {
+  clearPaperBall();
+  if (level) {
+    level.dispose();
+    level = null;
+  }
+  scene = null;
+}
+
+function startLevel(index, { keepRun = false } = {}) {
+  if (index < 0 || index >= LEVELS.length || index >= progress.unlocked) return;
+  if (!keepRun) run = createRun();
+  currentIndex = index;
+  const def = LEVELS[index];
+
+  disposeLevel();
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(def.mood.sky);
+  addLights(scene, def);
+
+  level = new Level(def);
+  scene.add(level.group);
+  world = level.getWorld();
+
+  player.spawn(def.spawn);
+  player.speedMult = rewardSpeedMult(run);
+  scene.add(player.group);
+
+  const rangeMult = rewardRangeMult(run);
+  if (rangeMult !== 1) {
+    for (const npc of level.npcs) {
+      npc.range *= rangeMult;
+      npc.cone.range = npc.range;
+    }
+  }
+  run.grace = rewardGrace(run);
+  run.hallPassLeft = run.rewards.hallpass || 0;
+  run.levelStart = performance.now();
+  paperCooldownLeft = 0;
+
+  viewMode = 'third';
+  activeCamera = camera;
+  fitTopCamera(def);
+  input.allowLock = true;
+  camRig.reset(def.spawn.yaw + Math.PI, def.camPitch ?? 0.95);
+  input.reset();
+  input.enabled = true;
+  wasSpotted = false;
+  mode = 'playing';
+
+  hud.hideScreen();
+  hud.showHud(def);
+  hud.setViewMode('third');
+  hud.setRewards(activeRewards(run));
+  hud.setPaperUnlocked(hasPaper(run));
+  hud.update({
+    suspicion: 0,
+    hasKey: false,
+    paperUnlocked: hasPaper(run),
+    paperCooldown: 0,
+  });
+  if (run.pendingToast) {
+    hud.showToast(run.pendingToast);
+    run.pendingToast = null;
+  } else if (run.grace > 0) {
+    hud.showToast(`HEAD START — ${run.grace.toFixed(0)}S`, 1200);
+  }
+  input.requestLock();
+  sfx('ui');
+}
+
+function beginTransition(index) {
+  if (index < 0 || index >= LEVELS.length) return;
+  pendingNext = index;
+  transitionTimer = 1.05;
+  mode = 'transition';
+  input.enabled = false;
+  input.releaseLock();
+  input.reset();
+  hud.hideHud();
+  hud.showTransition(LEVELS[index]);
+  sfx('ui');
+}
+
+function throwPaper() {
+  if (!scene || !level) return;
+  const yaw = player.yaw;
+  const mesh = new THREE.Mesh(PAPER_GEO, PAPER_MAT);
+  mesh.castShadow = true;
+  const startY = player.y + 1.05;
+  mesh.position.set(player.x, startY, player.z);
+  scene.add(mesh);
+  paperBall = {
+    mesh,
+    x: player.x,
+    z: player.z,
+    y: startY,
+    vx: Math.sin(yaw) * 8.5,
+    vz: Math.cos(yaw) * 8.5,
+    vy: 2.4,
+    life: 1.2,
+  };
+  paperCooldownLeft = paperCooldown(run);
+  sfx('ui');
+}
+
+function updatePaperBall(dt) {
+  if (!paperBall || !level) return;
+  const b = paperBall;
+  b.vy -= 14 * dt;
+  b.x += b.vx * dt;
+  b.z += b.vz * dt;
+  b.y += b.vy * dt;
+  b.life -= dt;
+  b.mesh.position.set(b.x, b.y, b.z);
+  b.mesh.rotation.x += dt * 9;
+  b.mesh.rotation.z += dt * 6;
+  if (b.y <= 0.08 || b.life <= 0) {
+    const x = b.x;
+    const z = b.z;
+    scene.remove(b.mesh);
+    paperBall = null;
+    level.distract(x, z, 6.5);
+    if (b.y <= 0.08) sfx('pickup');
+  }
+}
+
+function buildMenuScene() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color('#1b2a44');
+
+  const hemi = new THREE.HemisphereLight('#dcebff', '#2a3346', 1.25);
+  scene.add(hemi);
+
+  const key = new THREE.DirectionalLight('#fff3d6', 2.4);
+  key.position.set(4, 9, 6);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.camera.left = -6;
+  key.shadow.camera.right = 6;
+  key.shadow.camera.top = 6;
+  key.shadow.camera.bottom = -6;
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 30;
+  key.shadow.camera.updateProjectionMatrix();
+  scene.add(key);
+
+  const platform = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.5, 4.4),
+    new THREE.MeshLambertMaterial({ color: '#2d4263' })
+  );
+  platform.position.y = -0.25;
+  platform.receiveShadow = true;
+  scene.add(platform);
+
+  const edge = new THREE.Mesh(
+    new THREE.BoxGeometry(4.8, 0.16, 4.8),
+    new THREE.MeshLambertMaterial({ color: '#3f5a82' })
+  );
+  edge.position.y = -0.44;
+  edge.receiveShadow = true;
+  scene.add(edge);
+
+  const deco = makeCharacter(PALETTES.teacher);
+  deco.position.set(-1.9, 0, -1.2);
+  deco.rotation.y = 0.8;
+  scene.add(deco);
+
+  menuStudent = makeCharacter(PALETTES.student);
+  scene.add(menuStudent);
+  menuClock = 0;
+}
+
+function showMenu() {
+  mode = 'menu';
+  viewMode = 'third';
+  activeCamera = camera;
+  world = null;
+  run = createRun();
+  pendingNext = -1;
+  input.allowLock = true;
+  input.enabled = false;
+  input.releaseLock();
+  input.reset();
+  disposeLevel();
+  buildMenuScene();
+  hud.hideHud();
+  hud.hideScreen();
+  hud.setRewards([]);
+  hud.setPaperUnlocked(false);
+  hud.showMenu(LEVELS, progress);
+}
+
+function pause() {
+  if (mode !== 'playing') return;
+  mode = 'paused';
+  lastPauseTime = performance.now();
+  input.enabled = false;
+  input.releaseLock();
+  input.reset();
+  sfx('ui');
+  hud.showPause(LEVELS[currentIndex]);
+}
+
+function resume() {
+  if (mode !== 'paused') return;
+  mode = 'playing';
+  input.reset();
+  input.enabled = true;
+  hud.hideScreen();
+  if (viewMode === 'third') input.requestLock();
+  sfx('ui');
+}
+
+function toggleView() {
+  if (mode !== 'playing') return;
+  if (viewMode === 'third') {
+    viewMode = 'top';
+    activeCamera = topCamera;
+    input.allowLock = false;
+    input.releaseLock();
+    input.consumeMouse();
+    fitTopCamera(LEVELS[currentIndex]);
+  } else {
+    viewMode = 'third';
+    activeCamera = camera;
+    input.allowLock = true;
+    input.consumeMouse();
+    camRig.initialized = false;
+    input.requestLock();
+  }
+  hud.setViewMode(viewMode);
+  sfx('ui');
+}
+
+function caught() {
+  if (mode !== 'playing') return;
+  if (run.hallPassLeft > 0) {
+    run.hallPassLeft -= 1;
+    run.grace = Math.max(run.grace, 1.6);
+    for (const npc of level.npcs) npc.suspicion = 0;
+    wasSpotted = false;
+    const def = LEVELS[currentIndex];
+    player.x = def.spawn.x;
+    player.z = def.spawn.z;
+    player.y = 0;
+    player.vy = 0;
+    player.velX = 0;
+    player.velZ = 0;
+    player.animSpeed = 0;
+    player.prone = false;
+    player.seated = false;
+    player.yaw = def.spawn.yaw;
+    camRig.reset(def.spawn.yaw + Math.PI, def.camPitch ?? 0.95);
+    clearPaperBall();
+    hud.showToast('HALL PASS USED — ONE FREE SAVE', 2200);
+    sfx('alert');
+    return;
+  }
+  run.caught += 1;
+  mode = 'caught';
+  clearPaperBall();
+  input.enabled = false;
+  input.releaseLock();
+  input.reset();
+  sfx('caught');
+  hud.hideScreen();
+  hud.showCaught(LEVELS[currentIndex]);
+}
+
+function completeLevel() {
+  if (mode !== 'playing') return;
+  const def = LEVELS[currentIndex];
+  const isLast = currentIndex === LEVELS.length - 1;
+  const clearTime = Math.max(0, (performance.now() - run.levelStart) / 1000);
+  run.levelTimes.push({ name: def.name, time: clearTime });
+  if (progress.unlocked < currentIndex + 2) {
+    progress.unlocked = Math.min(LEVELS.length, currentIndex + 2);
+    saveProgress();
+  }
+  input.enabled = false;
+  input.releaseLock();
+  input.reset();
+  hud.hideHud();
+  clearPaperBall();
+  if (isLast) {
+    mode = 'win';
+    sfx('win');
+    const total = run.levelTimes.reduce((sum, l) => sum + l.time, 0);
+    const rank =
+      run.caught === 0 && total <= 420
+        ? 'S'
+        : run.caught === 0 && total <= 600
+          ? 'A'
+          : total <= 780
+            ? 'B'
+            : 'C';
+    hud.showWin({
+      time: total,
+      rank,
+      caught: run.caught,
+      activeList: activeRewards(run),
+    });
+  } else {
+    mode = 'reward';
+    sfx('complete');
+    const next = LEVELS[currentIndex + 1];
+    const choices = chooseRewards(run.rewards, 3);
+    hud.showRewards(def, next, choices, activeRewards(run), clearTime);
+  }
+}
+
+function updatePlaying(dt) {
+  if (input.pressedOnce('KeyR')) {
+    startLevel(currentIndex);
+    return;
+  }
+
+  if (input.pressedOnce('KeyV')) toggleView();
+
+  if (run.grace > 0) run.grace = Math.max(0, run.grace - dt);
+  paperCooldownLeft = Math.max(0, paperCooldownLeft - dt);
+  updatePaperBall(dt);
+  if (hasPaper(run) && input.pressedOnce('KeyQ') && paperCooldownLeft <= 0) throwPaper();
+
+  const def = LEVELS[currentIndex];
+
+  if (viewMode === 'top') {
+    // Top view: north is up, WASD is screen-relative.
+    player.update(dt, input, 0, world);
+    input.consumeMouse();
+  } else {
+    player.update(dt, input, camRig.yaw, world);
+    camRig.update(dt, player, level.tallCover);
+  }
+
+  // items (keycard / boss keys)
+  let nearestItem = null;
+  let nearestDist = 1.7;
+  for (const item of level.items) {
+    const d = Math.hypot(player.x - item.x, player.z - item.z);
+    const vertical = Math.abs(player.y + 1.0 - item.y);
+    if (d < nearestDist && vertical < 1.35) {
+      nearestItem = item;
+      nearestDist = d;
+    }
+  }
+  if (nearestItem && input.pressedOnce('KeyE')) {
+    level.collectItem(nearestItem);
+    if (nearestItem.type === 'keycard') player.hasKey = true;
+    else player.keys += 1;
+    nearestItem = null;
+    sfx('pickup');
+  }
+
+  const ex = def.exit;
+  const requiredKeys = ex.requiresKeys ?? 0;
+  const distExit = Math.hypot(player.x - ex.x, player.z - ex.z);
+  const exitLocked = (!!ex.requiresKey && !player.hasKey) || player.keys < requiredKeys;
+  const atExit = distExit < ex.radius && player.y < 1.2;
+  if (atExit && !exitLocked) {
+    completeLevel();
+    return;
+  }
+
+  // Safety net: if the player slips past the doorway and leaves the building
+  // floor, finish the level instead of letting them wander into empty space.
+  const floor = def.floor;
+  const outMargin = 0.9;
+  const outside =
+    player.x < floor.x - floor.w / 2 - outMargin ||
+    player.x > floor.x + floor.w / 2 + outMargin ||
+    player.z < floor.z - floor.d / 2 - outMargin ||
+    player.z > floor.z + floor.d / 2 + outMargin;
+  if (outside) {
+    if (!exitLocked) {
+      completeLevel();
+      return;
+    }
+    player.x = Math.min(
+      floor.x + floor.w / 2 - 0.6,
+      Math.max(floor.x - floor.w / 2 + 0.6, player.x)
+    );
+    player.z = Math.min(
+      floor.z + floor.d / 2 - 0.6,
+      Math.max(floor.z - floor.d / 2 + 0.6, player.z)
+    );
+  }
+
+  level.update(dt, {
+    player,
+    tallCover: level.tallCover,
+    lowCover: level.lowCover,
+    colliders: level.colliders,
+    grace: run.grace > 0,
+    detectionMult: rewardDetectMult(run),
+  });
+
+  if (run.grace <= 0) {
+    for (const npc of level.npcs) {
+      if (npc.boss && Math.hypot(player.x - npc.x, player.z - npc.z) < 0.85 && player.y < 1.6) {
+        caught();
+        return;
+      }
+    }
+  }
+
+  let maxSusp = 0;
+  for (const npc of level.npcs) {
+    if (npc.suspicion > maxSusp) maxSusp = npc.suspicion;
+  }
+  if (maxSusp > 0.22 && !wasSpotted) {
+    sfx('alert');
+    wasSpotted = true;
+  } else if (maxSusp < 0.05) {
+    wasSpotted = false;
+  }
+  if (maxSusp >= 1) {
+    caught();
+    return;
+  }
+
+  const climbTarget = player.prone ? null : player.getClimbTarget(world);
+  let prompt = '';
+  let promptLocked = false;
+  if (player.seated) {
+    prompt = 'Safe while seated — move when the teacher faces the board';
+  } else if (nearestItem) {
+    prompt =
+      nearestItem.type === 'keycard'
+        ? 'Press E to take the keycard'
+        : `Press E to take a key (${player.keys}/${requiredKeys})`;
+  } else if (atExit && exitLocked) {
+    prompt =
+      def.lockText ||
+      (ex.requiresKeys ? `Locked — ${requiredKeys} keys needed` : 'Locked — find the keycard');
+    promptLocked = true;
+  } else if (climbTarget) {
+    prompt = 'SPACE to climb';
+  } else if (level.chatTarget) {
+    prompt = 'Move away to end the conversation';
+  }
+
+  hud.update({
+    suspicion: maxSusp,
+    hasKey: player.hasKey,
+    showKeys: requiredKeys > 0,
+    keys: player.keys,
+    keysTotal: requiredKeys,
+    stateChip: player.prone ? 'CRAWLING' : player.y > 0.2 ? 'ON TOP' : '',
+    prompt,
+    promptLocked,
+    showLockHint: viewMode === 'third' && !input.locked,
+    paperUnlocked: hasPaper(run),
+    paperCooldown: paperCooldownLeft,
+  });
+}
+
+function updateMenu(dt) {
+  menuClock += dt;
+  if (menuStudent) {
+    menuStudent.rotation.y = Math.sin(menuClock * 0.7) * 0.8 + 0.3;
+    menuStudent.position.y = Math.abs(Math.sin(menuClock * 2.4)) * 0.05;
+    const { armL, armR } = menuStudent.userData.parts;
+    armL.rotation.x = Math.sin(menuClock * 1.9) * 0.18;
+    armR.rotation.x = -Math.sin(menuClock * 1.9) * 0.18;
+  }
+  camera.position.set(Math.sin(menuClock * 0.25) * 0.6, 2.7, 6.6);
+  camera.lookAt(-1.55, 1.15, 0);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape') return;
+  if (mode === 'playing') {
+    pause();
+  } else if (mode === 'paused' && performance.now() - lastPauseTime > 300) {
+    resume();
+  }
+});
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  if (level) fitTopCamera(LEVELS[currentIndex]);
+});
+
+let lastTime = performance.now();
+
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+  lastTime = now;
+
+  if (mode === 'playing' && level) {
+    updatePlaying(dt);
+  } else if (mode === 'transition') {
+    transitionTimer -= dt;
+    if (transitionTimer <= 0) {
+      const next = pendingNext;
+      pendingNext = -1;
+      if (next >= 0) startLevel(next, { keepRun: true });
+    }
+  } else if (mode === 'menu') {
+    updateMenu(dt);
+  }
+
+  if (scene) renderer.render(scene, activeCamera);
+  input.clearFrame();
+  requestAnimationFrame(frame);
+}
+
+showMenu();
+requestAnimationFrame(frame);
