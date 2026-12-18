@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { box, makeCharacter } from '../engine/voxel.js';
 import { THOUGHTS, makeBubbleSprite, setBubbleText } from './bubbles.js';
 import { hashString, mulberry32 } from './rng.js';
@@ -114,6 +115,9 @@ export class AmbientStudent {
     this.chatLine = 0;
     this.chatLineTimer = 0;
     this.chatLookYaw = null;
+    this.silenced = false;
+    this.snitchTimer = 2 + rng() * 4;
+    this.mergedIdle = this.mode !== 'walk' && this.role !== 'janitor' && !def.raiseHand;
 
     if (this.mode === 'walk') {
       this.waypoints = def.waypoints;
@@ -141,9 +145,81 @@ export class AmbientStudent {
       armL.rotation.x = -0.95;
       armR.rotation.x = -0.95;
     }
+    if (this.mergedIdle) this.mergeIdleModel();
+    this.mergeHeadMeshes();
 
     this.group.position.set(this.x, this.baseY, this.z);
     this.group.rotation.y = this.yaw;
+  }
+
+  mergeIdleModel() {
+    this.model.updateMatrixWorld(true);
+    const modelInverse = new THREE.Matrix4().copy(this.model.matrixWorld).invert();
+    const headMeshes = new Set();
+    this.parts.head.traverse((obj) => {
+      if (obj.isMesh) headMeshes.add(obj);
+    });
+    const groups = new Map();
+    this.model.traverse((obj) => {
+      if (!obj.isMesh || headMeshes.has(obj)) return;
+      const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+      if (!groups.has(key)) groups.set(key, []);
+      const geo = obj.geometry.clone();
+      const local = new THREE.Matrix4().multiplyMatrices(modelInverse, obj.matrixWorld);
+      geo.applyMatrix4(local);
+      groups.get(key).push({ mesh: obj, geo, material: obj.material });
+    });
+    for (const entries of groups.values()) {
+      for (const entry of entries) entry.mesh.parent?.remove(entry.mesh);
+      const merged = mergeGeometries(
+        entries.map((entry) => entry.geo),
+        false
+      );
+      if (!merged) {
+        for (const entry of entries) {
+          this.model.add(entry.mesh);
+          entry.geo.dispose();
+        }
+        continue;
+      }
+      const mesh = new THREE.Mesh(merged, entries[0].material);
+      mesh.castShadow = entries[0].mesh.castShadow;
+      mesh.receiveShadow = entries[0].mesh.receiveShadow;
+      this.model.add(mesh);
+      for (const entry of entries) entry.geo.dispose();
+    }
+  }
+
+  mergeHeadMeshes() {
+    const head = this.parts.head;
+    head.updateMatrixWorld(true);
+    const inverse = new THREE.Matrix4().copy(head.matrixWorld).invert();
+    const groups = new Map();
+    head.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+      if (!groups.has(key)) groups.set(key, []);
+      const geo = obj.geometry.clone();
+      const local = new THREE.Matrix4().multiplyMatrices(inverse, obj.matrixWorld);
+      geo.applyMatrix4(local);
+      groups.get(key).push({ mesh: obj, geo, material: obj.material });
+    });
+    for (const entries of groups.values()) {
+      for (const entry of entries) entry.mesh.parent?.remove(entry.mesh);
+      const merged = mergeGeometries(
+        entries.map((entry) => entry.geo),
+        false
+      );
+      if (!merged) {
+        for (const entry of entries) head.add(entry.mesh);
+        continue;
+      }
+      const mesh = new THREE.Mesh(merged, entries[0].material);
+      mesh.castShadow = entries[0].mesh.castShadow;
+      mesh.receiveShadow = entries[0].mesh.receiveShadow;
+      head.add(mesh);
+      for (const entry of entries) entry.geo.dispose();
+    }
   }
 
   updateWalk(dt, t, legL, legR, armL, armR) {
@@ -217,8 +293,16 @@ export class AmbientStudent {
     bubble.visible = true;
   }
 
+  say(text, duration = 2.4) {
+    const bubble = this.ensureBubble();
+    setBubbleText(bubble, text);
+    bubble.visible = true;
+    this.bubbleShow = duration;
+  }
+
   startChat() {
     if (!this.chat || this.chatActive) return false;
+    if (this.role === 'snitch') this.silenced = true;
     this.chatActive = true;
     this.canTalk = false;
     this.chatLine = 0;
@@ -228,6 +312,11 @@ export class AmbientStudent {
   }
 
   updateBubble(dt, player) {
+    if (!this.chatActive && this.bubbleShow > 0) {
+      this.bubbleShow -= dt;
+      if (this.bubbleShow <= 0 && this.bubble) this.bubble.visible = false;
+      return;
+    }
     if (this.chat) {
       this.canTalk = false;
       if (!player) return;

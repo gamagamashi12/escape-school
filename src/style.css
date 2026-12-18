@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Luckiest Guy';
+  src: url('./assets/luckiest-guy.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -184,6 +192,11 @@ body,
   border-color: #8a4a20;
   background: rgba(40, 24, 12, 0.88);
 }
+.hud-chip.note {
+  color: #3a2d05;
+  background: #ffe066;
+  border-color: #8a6c00;
+}
 
 .hud-toast {
   position: absolute;
@@ -338,7 +351,11 @@ body,
   display: none;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 40%, rgba(13, 18, 28, 0.55), rgba(8, 11, 18, 0.86));
+  background:
+    radial-gradient(circle at 20% 16%, rgba(255, 95, 158, 0.22), transparent 34%),
+    radial-gradient(circle at 80% 20%, rgba(79, 216, 255, 0.2), transparent 36%),
+    radial-gradient(circle at 52% 88%, rgba(255, 196, 107, 0.14), transparent 42%),
+    radial-gradient(circle at 50% 40%, rgba(13, 18, 28, 0.55), rgba(8, 11, 18, 0.88));
   padding: 24px;
   overflow-y: auto;
 }
@@ -920,16 +937,24 @@ body,
   box-shadow:
     0 24px 70px rgba(0, 0, 0, 0.6),
     0 0 0 4px #080b10,
+    0 0 52px rgba(255, 95, 158, 0.16),
+    0 0 90px rgba(79, 216, 255, 0.1),
     inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   text-align: center;
 }
 
+.menu-title,
+.menu-panel .lv-name,
+.menu-settings-btn,
+.menu-daily-btn {
+  font-family: 'Luckiest Guy', 'Trebuchet MS', sans-serif;
+}
 .menu-title {
-  font-size: clamp(38px, 6vw, 62px);
-  font-weight: 900;
-  letter-spacing: 0.05em;
+  font-size: clamp(42px, 6.6vw, 70px);
+  font-weight: 400;
+  letter-spacing: 0.015em;
   text-transform: uppercase;
-  line-height: 1;
+  line-height: 0.88;
   color: #f1e9da;
   text-shadow:
     0 0 26px rgba(255, 120, 80, 0.2),

@@ -1,11 +1,12 @@
 const RANK_ORDER = ['C', 'B', 'A', 'S'];
 
-export function rankFor({ time = 0, caught = 0, restarts = 0, practice = false }) {
+export function rankFor({ time = 0, caught = 0, restarts = 0, practice = false, par = 600 }) {
   if (practice) return null;
+  const p = Number(par) > 0 ? Number(par) : 600;
   const penalty = Math.max(0, time) + caught * 90 + restarts * 20;
-  if (caught === 0 && penalty <= 420) return 'S';
-  if (penalty <= 600) return 'A';
-  if (penalty <= 780) return 'B';
+  if (caught === 0 && penalty <= p * 0.7) return 'S';
+  if (penalty <= p) return 'A';
+  if (penalty <= p * 1.3) return 'B';
   return 'C';
 }
 
@@ -22,12 +23,15 @@ export function medalsFor({
   usedHallPass = false,
   caught = 0,
   practice = false,
+  par = 600,
 } = {}) {
   const medals = [];
   if (maxSuspicion <= 0.5) medals.push('Ghost');
   const rewardCount = Object.values(rewards).reduce((a, b) => a + b, 0);
   if (!practice && rewardCount === 0) medals.push('Purist');
-  if (Number.isFinite(gameTime) && gameTime <= 600) medals.push('Speedrunner');
+  if (Number.isFinite(gameTime) && gameTime <= (Number(par) || 600)) {
+    medals.push('Speedrunner');
+  }
   if (!usedHallPass && caught === 0) medals.push('Untouchable');
   return medals;
 }

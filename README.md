@@ -28,6 +28,7 @@ You are a student stuck in class. Sneak out of the building without being seen b
 | `Q` | Throw a paper ball — after picking the **Paper Trail** reward |
 | `G` | Throw the ringing decoy phone — after picking **Decoy Phone** |
 | `F` | Trigger the fire drill — after picking **Fire Drill** |
+| `T` | Place a sticky note — after picking **Sticky Note** |
 | `M` | Mute / unmute |
 | `R` | Restart the current level (keeps your reward build) |
 | `Esc` | Pause / resume |
@@ -55,8 +56,11 @@ You are a student stuck in class. Sneak out of the building without being seen b
 - **Decoy Phone** — `G` throws a ringing phone; teachers within 7m walk over to investigate
 - **Fire Drill** — `F` once per run freezes every teacher and turns them toward the nearest exit for 6s
 - **Teacher's Pet** — carry books and walk through cones at 35% detection; running or sneaking breaks it
+- **Sticky Note** — `T` leaves a "BACK IN 5" note; the next patrolling teacher pauses there for 4s
+- **Cursed: Squeaky Sneakers** — +25% speed, but walking noise radius becomes 2.5m
+- **Cursed: Overdue Books** — double paper-ball charges, but teacher vision grows 30%
 
-Walking close to two or more moving students now grants **BLENDING** (slower detection). Daily runs use a date-based seed, and every run shows its seed on the results screen. Settings (volumes, sensitivity, invert Y, colorblind cones, shadows, reduce motion) persist between sessions; gamepads are supported.
+Walking close to two or more moving students grants **BLENDING** (slower detection). Snitches call the nearest teacher if they see you — talk to them with `E` to silence them. Runners passing through a cone get scolded, creating patrol windows. The janitor leaves wet-floor patches (running over one makes a loud slip), and their cart is low cover. Daily runs use a date-based seed; patrol timings, some key spots, and an alternate hallway exit vary by seed. Every run shows its seed on the results screen. Settings (volumes, sensitivity, invert Y, colorblind cones, shadows, reduce motion) persist; gamepads are supported.
 
 ### Levels
 
@@ -66,6 +70,12 @@ Walking close to two or more moving students now grants **BLENDING** (slower det
 4. **Library & PTA** — cross the stacks and a PTA meeting to reach the other building.
 5. **Gymnasium** — slip out of the flag ceremony and past the coaches.
 6. **Principal's Office** — grab three confiscated keys and escape the Principal.
+
+---
+
+## License
+
+MIT — see `LICENSE`. The bundled Luckiest Guy font is Apache-2.0 (see `src/assets/LICENSE-LuckiestGuy.txt`).
 
 ---
 
@@ -139,6 +149,8 @@ CREDITS.md            third-party credits
 
 ### Test suite
 
-`npm test` runs 131 tests: unit tests for collision, elevation-aware detection, reward stacking, paper-ball physics, noise, settings, seeded RNG, level variants, NPC state transitions, and run ranking/medals; a layout validator for every level (spawn/exit reachability, pickups, exit requirements, patrol/student paths); navgrid path tests; and a time-expanded **solvability simulation** that proves every level can be finished with no rewards using sneaking, cover and patrol timing.
+`npm test` runs 136 tests: unit tests for collision, elevation-aware detection, reward stacking and cursed trade-offs, paper-ball physics, noise, settings, seeded RNG, alternate exits/key spots, NPC state transitions, and run ranking/medals; a layout validator for every level (spawn/exit reachability, pickups, exit requirements, patrol/student paths); navgrid path tests; and a time-expanded **solvability simulation** that proves every level can be finished with no rewards using sneaking, cover and patrol timing. The simulation also sets each level's `parTime`, which drives the rank thresholds and Speedrunner medal.
 
-Add `?debug` to the URL for an FPS / draw-call / triangle / shader-program overlay. Static props are merged by material, and the expanded hallway renders in **111 draw calls** in the tested 3D view (under the 120-call target).
+Add `?debug` to the URL for an FPS / draw-call / triangle / shader-program overlay. Static props and idle student bodies are merged by material; the expanded hallway renders in **119 draw calls** in the tested 3D view (under the 120-call target).
+
+The menu uses the locally bundled **Luckiest Guy** font. The game is MIT licensed; third-party credits are in `CREDITS.md`.

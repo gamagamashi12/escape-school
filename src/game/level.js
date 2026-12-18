@@ -5,7 +5,7 @@ import { NPC } from './npc.js';
 import { AmbientStudent } from './ambient.js';
 import { WALL_TOP, computeLayout } from './layout.js';
 import { segmentIntersectsRect } from '../engine/collision.js';
-import { hasLineOfSight } from './detection.js';
+import { hasLineOfSight, inVisionCone } from './detection.js';
 import { gridFromColliders, findPath, smoothPath, pathLength } from './navgrid.js';
 
 const WALL_H = 3.2;
@@ -368,6 +368,8 @@ export class Level {
     }
     this.navGrid = gridFromColliders(def, this.colliders);
     this.lockers = this.colliders.filter((c) => c.top === 2.3 && c.climbable);
+    this.wetFloors = [];
+    this.stickyNotes = [];
     this.npcs = [];
     this.students = [];
     this.items = [];
@@ -401,6 +403,89 @@ export class Level {
       const student = new AmbientStudent(studentDefs[i], `${def.id}-${i}`);
       this.students.push(student);
       this.group.add(student.group);
+    }
+    this.buildJanitorProps();
+  }
+
+  buildJanitorProps() {
+    for (const student of this.students) {
+      if (student.role !== 'janitor') continue;
+      this.addWetFloor(student.x - 0.5, student.z + 0.6);
+      this.addWetFloor(student.x + 0.9, student.z + 0.3);
+      const cart = new THREE.Group();
+      cart.position.set(student.x + 1.25, 0, student.z - 0.55);
+      box(cart, 0, 0.45, 0, 1.2, 0.6, 0.8, '#4f6b7a');
+      box(cart, 0, 0.78, 0, 1.16, 0.08, 0.76, '#dfe7ea', { castShadow: false });
+      box(cart, -0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
+      box(cart, 0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
+      this.group.add(cart);
+      const rect = {
+        x: cart.position.x,
+        z: cart.position.z,
+        w: 1.2,
+        d: 0.8,
+        top: 0.9,
+        climbable: false,
+        crawlUnder: false,
+      };
+      this.colliders.push(rect);
+      this.lowCover.push(rect);
+      this.proneColliders.push(rect);
+    }
+  }
+
+  addWetFloor(x, z) {
+    const geo = new THREE.CircleGeometry(0.72, 18);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshLambertMaterial({
+      color: '#79c7e8',
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, 0.025, z);
+    mesh.renderOrder = 1;
+    this.group.add(mesh);
+    this.wetFloors.push({ x, z, radius: 0.72, mesh });
+  }
+
+  wetFloorAt(x, z) {
+    for (const wet of this.wetFloors) {
+      if (Math.hypot(wet.x - x, wet.z - z) < wet.radius) return true;
+    }
+    return false;
+  }
+
+  placeStickyNote(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0.025, z);
+    box(group, 0, 0.01, 0, 0.5, 0.02, 0.35, '#ffe066');
+    const label = makeLabelMesh('BACK IN 5', {
+      bg: '#ffe066',
+      fg: '#3a2d05',
+      width: 0.5,
+      height: 0.18,
+    });
+    label.rotation.x = -Math.PI / 2;
+    label.position.y = 0.03;
+    group.add(label);
+    this.group.add(group);
+    this.stickyNotes.push({ x, z, group, used: false });
+  }
+
+  updateStickyNotes() {
+    for (const note of this.stickyNotes) {
+      if (note.used) continue;
+      for (const npc of this.npcs) {
+        if (!['patrol', 'scan', 'return'].includes(npc.state)) continue;
+        if (Math.hypot(npc.x - note.x, npc.z - note.z) > 0.85) continue;
+        npc.pauseFor(4);
+        npc.say('Back in 5...', 2.2);
+        note.used = true;
+        note.group.visible = false;
+        break;
+      }
     }
   }
 
@@ -823,6 +908,7 @@ export class Level {
     this.updateDoor(dt, ctx.player);
     for (const npc of this.npcs) npc.update(dt, fullCtx);
 
+    this.updateStickyNotes();
     this.chatTarget = null;
     this.chatCandidate = null;
     let chatDist = Infinity;
@@ -837,6 +923,66 @@ export class Level {
       } else if (!student.chatActive && student.canTalk && d < talkDist) {
         talkDist = d;
         this.chatCandidate = student;
+      }
+    }
+
+    for (const npc of this.npcs) {
+      if (npc.scoldCooldown > 0) continue;
+      if (!['patrol', 'scan', 'return'].includes(npc.state)) continue;
+      for (const student of this.students) {
+        if (student.mode !== 'walk' || !student.moving || (student.speed || 0) < 2.5) continue;
+        if (Math.hypot(student.x - npc.x, student.z - npc.z) > npc.range) continue;
+        if (!inVisionCone(npc.x, npc.z, npc.yaw, student.x, student.z, npc.range, npc.halfFov)) {
+          continue;
+        }
+        if (!hasLineOfSight(npc.x, npc.z, student.x, student.z, this.tallCover, [], false, 0)) {
+          continue;
+        }
+        npc.distract(student.x, student.z);
+        npc.say('No running!', 2);
+        npc.scoldCooldown = 6;
+        break;
+      }
+    }
+
+    if (ctx.player) {
+      for (const student of this.students) {
+        if (student.role !== 'snitch' || student.silenced || student.chatActive) continue;
+        student.snitchTimer -= dt;
+        if (student.snitchTimer > 0) continue;
+        if (ctx.player.seated || ctx.player.inLocker || ctx.grace) continue;
+        const d = Math.hypot(student.x - ctx.player.x, student.z - ctx.player.z);
+        if (d > 5) continue;
+        if (
+          !hasLineOfSight(
+            student.x,
+            student.z,
+            ctx.player.x,
+            ctx.player.z,
+            this.tallCover,
+            [],
+            false,
+            0
+          )
+        ) {
+          continue;
+        }
+        student.snitchTimer = 8;
+        student.say("Miss! Someone's sneaking!", 2.6);
+        let teacher = null;
+        let best = Infinity;
+        for (const npc of this.npcs) {
+          if (npc.boss && npc.chasing) continue;
+          const nd = Math.hypot(npc.x - student.x, npc.z - student.z);
+          if (nd < best) {
+            best = nd;
+            teacher = npc;
+          }
+        }
+        if (teacher) {
+          teacher.distract(ctx.player.x, ctx.player.z);
+          teacher.say('Who is sneaking?', 2);
+        }
       }
     }
 

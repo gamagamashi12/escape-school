@@ -11,6 +11,9 @@ import {
   hasPaper,
   paperCharges,
   hasTeacherPet,
+  hasSqueaky,
+  hasSticky,
+  rewardSpeedMult,
 } from './rewards.js';
 
 describe('rewards', () => {
@@ -59,5 +62,18 @@ describe('rewards', () => {
     expect(REWARDS.lockerhide.kind).toBe('verb');
     expect(REWARDS.decoy.kind).toBe('verb');
     expect(REWARDS.firedrill.kind).toBe('verb');
+    expect(REWARDS.sticky.kind).toBe('verb');
+  });
+
+  it('applies cursed trade-offs', () => {
+    const run = createRun();
+    addReward(run, 'squeaky');
+    addReward(run, 'overdue');
+    expect(hasSqueaky(run)).toBe(true);
+    expect(rewardSpeedMult(run)).toBeCloseTo(1.25);
+    expect(rewardRangeMult(run)).toBeCloseTo(1.3);
+    addReward(run, 'paper');
+    expect(paperCharges(run)).toBe(4);
+    expect(hasSticky(run)).toBe(false);
   });
 });

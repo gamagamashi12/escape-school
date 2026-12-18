@@ -19,6 +19,7 @@ export const LEVELS = [
       hemiGround: '#8a7a5c',
     },
     camPitch: 1.15,
+    parTime: 5.6,
     camDist: 11,
     camYawOffset: -0.12,
     spawn: { x: 2, z: 5.1, yaw: Math.PI, seated: true },
@@ -109,6 +110,7 @@ export const LEVELS = [
       hemiGround: '#7f8a94',
     },
     camPitch: 1.0,
+    parTime: 22.2,
     spawn: { x: -26, z: 0, yaw: Math.PI },
     floor: { x: 0, z: 0, w: 60.8, d: 36.8 },
     walls: [
@@ -294,7 +296,21 @@ export const LEVELS = [
       { mode: 'idle', x: 9, z: 16.55, yaw: 0 },
       { mode: 'idle', x: 28.5, z: -12, yaw: Math.PI / 2 },
       { mode: 'idle', x: -28.5, z: 12, yaw: -Math.PI / 2 },
-      { mode: 'idle', x: -16, z: -7.5, yaw: 0 },
+      {
+        mode: 'idle',
+        role: 'snitch',
+        x: -16,
+        z: -7.5,
+        yaw: 0,
+        chat: {
+          radius: 2.2,
+          lines: [
+            "I'm telling! ...okay, okay, I won't.",
+            'You are so going to get caught.',
+            'The teachers have no idea you are out here.',
+          ],
+        },
+      },
       {
         mode: 'idle',
         x: -26.8,
@@ -324,7 +340,21 @@ export const LEVELS = [
         },
       },
       { mode: 'idle', x: -8, z: -7.5, yaw: 0 },
-      { mode: 'idle', x: 8, z: 7.5, yaw: Math.PI },
+      {
+        mode: 'idle',
+        role: 'snitch',
+        x: 8,
+        z: 7.5,
+        yaw: Math.PI,
+        chat: {
+          radius: 2.2,
+          lines: [
+            'I saw you leave your seat!',
+            'Fine, I will keep quiet if you go.',
+            'The stairwell guard is going to see you.',
+          ],
+        },
+      },
       { mode: 'idle', x: 16, z: 7.5, yaw: Math.PI },
       { mode: 'idle', x: -2.5, z: 4.5, yaw: -Math.PI / 2 },
       {
@@ -378,6 +408,7 @@ export const LEVELS = [
       hemiGround: '#8c8371',
     },
     camPitch: 0.95,
+    parTime: 16.8,
     spawn: { x: 0, z: -8.6, yaw: 0 },
     floor: { x: 0, z: 0, w: 28.8, d: 20.8 },
     walls: [
@@ -480,7 +511,21 @@ export const LEVELS = [
       { mode: 'walk', speed: 1.4, pause: 0.8, startWait: 1.4, start: { x: -5, z: 8.8 }, waypoints: [{ x: -7.2, z: 8.8 }, { x: 6.0, z: 8.8 }] },
       { mode: 'walk', speed: 1.3, pause: 1.0, startWait: 0.4, start: { x: 8.7, z: 5.2 }, waypoints: [{ x: 8.7, z: 3.0 }, { x: 8.7, z: 8.8 }] },
       { mode: 'walk', speed: 1.1, pause: 1.2, startWait: 0.5, start: { x: 12.6, z: -2.9 }, waypoints: [{ x: 12.6, z: -2.9 }, { x: 12.6, z: -5.2 }] },
-      { mode: 'idle', x: 0.5, z: 2.3, yaw: Math.PI },
+      {
+        mode: 'idle',
+        role: 'snitch',
+        x: 0.5,
+        z: 2.3,
+        yaw: Math.PI,
+        chat: {
+          radius: 2.2,
+          lines: [
+            'I am telling the front office!',
+            'Wait... you were never here, okay?',
+            'Get the keycard and go.',
+          ],
+        },
+      },
       { mode: 'idle', x: -1.2, z: 2.5, yaw: Math.PI },
       { mode: 'idle', x: -10.6, z: 5.4, yaw: -Math.PI / 2 },
       { mode: 'idle', x: -11.3, z: 5.7, yaw: Math.PI / 2 },
@@ -514,6 +559,7 @@ export const LEVELS = [
       hemiGround: '#7f705a',
     },
     camPitch: 0.98,
+    parTime: 14.2,
     spawn: { x: -16.2, z: 0, yaw: Math.PI / 2 },
     floor: { x: 0, z: 0, w: 38.8, d: 26.8 },
     walls: [
@@ -615,7 +661,21 @@ export const LEVELS = [
       { mode: 'walk', speed: 1.3, pause: 0.9, startWait: 0.4, start: { x: -13, z: -5.5 }, waypoints: [{ x: -16.8, z: -5.5 }, { x: 0.2, z: -5.5 }] },
       { mode: 'walk', speed: 1.2, pause: 1.0, startWait: 1.0, start: { x: -12, z: 5.5 }, waypoints: [{ x: -16.8, z: 5.5 }, { x: 0.2, z: 5.5 }] },
       { mode: 'walk', speed: 1.4, pause: 0.8, startWait: 0.2, start: { x: -14, z: 0 }, waypoints: [{ x: -16.8, z: 0 }, { x: 0.3, z: 0 }] },
-      { mode: 'idle', x: -12.7, z: -7.2, yaw: Math.PI },
+      {
+        mode: 'idle',
+        role: 'snitch',
+        x: -12.7,
+        z: -7.2,
+        yaw: Math.PI,
+        chat: {
+          radius: 2.2,
+          lines: [
+            'Shh! The librarian will hear you.',
+            "I won't tell if you stop running.",
+            'The PTA meeting is through those doors.',
+          ],
+        },
+      },
       { mode: 'idle', x: -1.5, z: -7.2, yaw: Math.PI },
       { mode: 'sit', x: -11, z: -0.7, yaw: Math.PI, seatHeight: 0.36 },
       { mode: 'sit', x: -5, z: 1.9, yaw: Math.PI, seatHeight: 0.36 },
@@ -661,6 +721,7 @@ export const LEVELS = [
       hemiGround: '#8f8066',
     },
     camPitch: 0.98,
+    parTime: 8.0,
     spawn: { x: 0, z: 8.4, yaw: Math.PI },
     floor: { x: 0, z: 0, w: 36.8, d: 28.8 },
     walls: [
@@ -732,7 +793,21 @@ export const LEVELS = [
       },
     ],
     students: [
-      { mode: 'idle', x: -7.5, z: 8, yaw: Math.PI },
+      {
+        mode: 'idle',
+        role: 'snitch',
+        x: -7.5,
+        z: 8,
+        yaw: Math.PI,
+        chat: {
+          radius: 2.2,
+          lines: [
+            'You are out of formation!',
+            'Okay, I did not see anything.',
+            'The coach is watching the doors.',
+          ],
+        },
+      },
       { mode: 'idle', x: -4.5, z: 8, yaw: Math.PI },
       { mode: 'idle', x: -1.5, z: 8, yaw: Math.PI },
       { mode: 'idle', x: 1.5, z: 8, yaw: Math.PI },
@@ -784,6 +859,7 @@ export const LEVELS = [
       sunIntensity: 1.4,
     },
     camPitch: 0.98,
+    parTime: 21.4,
     spawn: { x: 0, z: -9.2, yaw: 0 },
     floor: { x: 0, z: 0, w: 30.8, d: 24.8 },
     walls: [

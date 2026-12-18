@@ -116,6 +116,17 @@ describe('npc brain', () => {
     expect(brain.drillTimer).toBeLessThanOrEqual(0);
   });
 
+  it('pauseFor freezes an NPC for the requested time', () => {
+    const brain = new NpcBrain(scanDef(), makeGrid());
+    const ctx = makeCtx({ x: 10, z: 10 });
+    brain.pauseFor(4);
+    const x0 = brain.x;
+    runSteps(brain, ctx, 1);
+    expect(Math.hypot(brain.x - x0, brain.z)).toBeLessThan(0.02);
+    runSteps(brain, ctx, 3.5);
+    expect(brain.pauseTimer).toBeLessThanOrEqual(0);
+  });
+
   it("Teacher's Pet disguise slows detection gain", () => {
     const plain = new NpcBrain(scanDef(), makeGrid());
     const disguised = new NpcBrain(scanDef(), makeGrid());

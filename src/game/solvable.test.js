@@ -178,7 +178,7 @@ function solvable(def) {
         if ((mask & requiredMask) === requiredMask) {
           const p = cellToWorld(grid, nx, nz);
           if (Math.hypot(p.x - def.exit.x, p.z - def.exit.z) < def.exit.radius - 0.1) {
-            return true;
+            return t;
           }
         }
         next.add(nIdx * MASK_STATES + mask);
@@ -192,6 +192,7 @@ function solvable(def) {
 
 describe.each(LEVELS.map((def) => [def.name, def]))('solvability: %s', (name, def) => {
   it('is solvable with no rewards using sneak speed and cover', () => {
-    expect(solvable(def)).toBe(true);
+    const ticks = solvable(def);
+    expect(ticks).toBeGreaterThan(0);
   }, 30000);
 });

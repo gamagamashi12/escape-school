@@ -56,6 +56,24 @@ export const REWARDS = {
     desc: 'Carry a stack of books: walking through a cone fills suspicion at ×0.35. Running or sneaking breaks the disguise.',
     kind: 'verb',
   },
+  sticky: {
+    name: 'Sticky Note',
+    short: 'NOTE',
+    desc: 'Press T to leave a "BACK IN 5" note. The next patrolling teacher pauses there for 4s. One per level.',
+    kind: 'verb',
+  },
+  squeaky: {
+    name: 'Cursed: Squeaky Sneakers',
+    short: 'SQUEAK',
+    desc: '+25% movement speed, but walking noise radius becomes 2.5m.',
+    kind: 'cursed',
+  },
+  overdue: {
+    name: 'Cursed: Overdue Books',
+    short: 'OVERDUE',
+    desc: 'Paper balls have ×2 charges, but every teacher sees 30% farther.',
+    kind: 'cursed',
+  },
 };
 
 export function createRun({ practice = false, seed = null, daily = false } = {}) {
@@ -78,20 +96,35 @@ export function createRun({ practice = false, seed = null, daily = false } = {})
     usedHallPass: false,
     phoneCharges: 0,
     fireDrillLeft: 0,
+    stickyCharges: 0,
     practice,
   };
 }
 
+const KIND_WEIGHT = { stat: 3, verb: 1, cursed: 1.5 };
+
 export function chooseRewards(owned, count = 3, rng = Math.random) {
   const pool = Object.keys(REWARDS);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  // Prefer rewards the player has not stacked yet, then fill with owned ones.
   const unowned = pool.filter((id) => !owned[id]);
   const ownedIds = pool.filter((id) => owned[id]);
-  return [...unowned, ...ownedIds].slice(0, Math.min(count, pool.length));
+  const candidates = [...unowned, ...ownedIds];
+  const picks = [];
+  while (picks.length < Math.min(count, pool.length) && candidates.length) {
+    let total = 0;
+    for (const id of candidates) total += KIND_WEIGHT[REWARDS[id].kind || 'stat'];
+    let roll = rng() * total;
+    let index = candidates.length - 1;
+    for (let i = 0; i < candidates.length; i++) {
+      roll -= KIND_WEIGHT[REWARDS[candidates[i]].kind || 'stat'];
+      if (roll <= 0) {
+        index = i;
+        break;
+      }
+    }
+    picks.push(candidates[index]);
+    candidates.splice(index, 1);
+  }
+  return picks;
 }
 
 export function addReward(run, id) {
@@ -101,7 +134,7 @@ export function addReward(run, id) {
 }
 
 export function rewardSpeedMult(run) {
-  return 1 + 0.12 * (run.rewards.swift || 0);
+  return 1 + 0.12 * (run.rewards.swift || 0) + 0.25 * (run.rewards.squeaky || 0);
 }
 
 export function rewardDetectMult(run) {
@@ -109,7 +142,10 @@ export function rewardDetectMult(run) {
 }
 
 export function rewardRangeMult(run) {
-  return Math.max(0.6, 1 - 0.1 * (run.rewards.scout || 0));
+  return (
+    Math.max(0.6, 1 - 0.1 * (run.rewards.scout || 0)) *
+    (1 + 0.3 * (run.rewards.overdue || 0))
+  );
 }
 
 export function rewardGrace(run) {
@@ -127,7 +163,15 @@ export function paperCooldown(run) {
 }
 
 export function paperCharges(run) {
-  return (run.rewards.paper || 0) * 2;
+  return (run.rewards.paper || 0) * 2 * 2 ** (run.rewards.overdue || 0);
+}
+
+export function hasSqueaky(run) {
+  return (run.rewards.squeaky || 0) > 0;
+}
+
+export function hasSticky(run) {
+  return (run.rewards.sticky || 0) > 0;
 }
 
 export function hasTeacherPet(run) {

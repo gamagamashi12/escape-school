@@ -160,6 +160,7 @@ export class HUD {
         <div class="hud-chip paper" data-el="paper" style="display:none"><span class="swatch paperball"></span><span data-el="paperText">PAPER ×2 (Q)</span></div>
         <div class="hud-chip phone" data-el="phone" style="display:none"><span class="swatch phone"></span><span data-el="phoneText">PHONE (G)</span></div>
         <div class="hud-chip fire" data-el="fire" style="display:none"><span data-el="fireText">FIRE DRILL (F)</span></div>
+        <div class="hud-chip note" data-el="note" style="display:none"><span data-el="noteText">NOTE (T)</span></div>
         <div class="hud-chip keys" data-el="keys" style="display:none"><span class="swatch gold"></span><span data-el="keysText">KEYS 0/3</span></div>
         <div class="hud-chip key" data-el="key" style="display:none"><span class="swatch"></span>KEYCARD</div>
         <div class="hud-chip state" data-el="state" style="display:none">CRAWLING</div>
@@ -170,7 +171,7 @@ export class HUD {
       <div class="hud-lock-hint" data-el="lockHint">Click the game to look around</div>
       <div class="hud-prompt" data-el="prompt"></div>
       <div class="hud-controls">
-        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>V</kbd> view · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span><span data-el="phoneControl" style="display:none"> · <kbd>G</kbd> phone</span><span data-el="fireControl" style="display:none"> · <kbd>F</kbd> drill</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
+        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>V</kbd> view · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span><span data-el="phoneControl" style="display:none"> · <kbd>G</kbd> phone</span><span data-el="fireControl" style="display:none"> · <kbd>F</kbd> drill</span><span data-el="noteControl" style="display:none"> · <kbd>T</kbd> note</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
       </div>
     `;
     this.hudEl.querySelectorAll('[data-el]').forEach((el) => {
@@ -253,10 +254,11 @@ export class HUD {
     if (this.els.paperControl) this.els.paperControl.style.display = unlocked ? 'inline' : 'none';
   }
 
-  setVerbHud(paper, phone, fire) {
+  setVerbHud(paper, phone, fire, note = false) {
     this.setPaperUnlocked(paper);
     if (this.els.phoneControl) this.els.phoneControl.style.display = phone ? 'inline' : 'none';
     if (this.els.fireControl) this.els.fireControl.style.display = fire ? 'inline' : 'none';
+    if (this.els.noteControl) this.els.noteControl.style.display = note ? 'inline' : 'none';
   }
 
   showToast(text, duration = 1700) {
@@ -281,6 +283,7 @@ export class HUD {
     paperCharges = 0,
     phoneCharges = 0,
     fireDrillLeft = 0,
+    noteCharges = 0,
     hidden = false,
   }) {
     const det = this.els.detection;
@@ -312,6 +315,7 @@ export class HUD {
     this.els.phone.style.display = phoneCharges > 0 ? 'flex' : 'none';
     if (phoneCharges > 0) this.els.phoneText.textContent = `PHONE ×${phoneCharges} (G)`;
     this.els.fire.style.display = fireDrillLeft > 0 ? 'flex' : 'none';
+    this.els.note.style.display = noteCharges > 0 ? 'flex' : 'none';
 
     if (prompt) {
       this.els.prompt.textContent = prompt;

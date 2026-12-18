@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeCharacter, PALETTES } from '../engine/voxel.js';
 import { raycastRects } from '../engine/collision.js';
 import { NpcBrain } from './npcBrain.js';
 import { bark } from './audio.js';
+import { makeBubbleSprite, setBubbleText } from './bubbles.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -78,6 +80,37 @@ class VisionCone {
   }
 }
 
+function mergeHeadMeshes(head) {
+  head.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4().copy(head.matrixWorld).invert();
+  const groups = new Map();
+  head.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+    if (!groups.has(key)) groups.set(key, []);
+    const geo = obj.geometry.clone();
+    const local = new THREE.Matrix4().multiplyMatrices(inverse, obj.matrixWorld);
+    geo.applyMatrix4(local);
+    groups.get(key).push({ mesh: obj, geo, material: obj.material });
+  });
+  for (const entries of groups.values()) {
+    for (const entry of entries) entry.mesh.parent?.remove(entry.mesh);
+    const merged = mergeGeometries(
+      entries.map((entry) => entry.geo),
+      false
+    );
+    if (!merged) {
+      for (const entry of entries) head.add(entry.mesh);
+      continue;
+    }
+    const mesh = new THREE.Mesh(merged, entries[0].material);
+    mesh.castShadow = entries[0].mesh.castShadow;
+    mesh.receiveShadow = entries[0].mesh.receiveShadow;
+    head.add(mesh);
+    for (const entry of entries) entry.geo.dispose();
+  }
+}
+
 const markerTextures = {};
 
 function getMarkerTexture(char) {
@@ -139,11 +172,15 @@ export class NPC {
     this.z = this.brain.z;
     this.yaw = this.brain.yaw;
     this.lastAlertState = '';
+    this.bubble = null;
+    this.bubbleShow = 0;
+    this.scoldCooldown = 0;
 
     this.group = new THREE.Group();
     this.model = makeCharacter(PALETTES[def.palette] || PALETTES.teacher);
     if (def.scale) this.model.scale.setScalar(def.scale);
     this.parts = this.model.userData.parts;
+    mergeHeadMeshes(this.parts.head);
     this.group.add(this.model);
 
     this.cone = new VisionCone(this.brain.range, this.brain.halfFov);
@@ -195,7 +232,27 @@ export class NPC {
     this.brain.fireDrill(yaw, duration);
   }
 
+  pauseFor(seconds = 4) {
+    this.brain.pauseFor(seconds);
+  }
+
+  say(text, duration = 2.2) {
+    if (!this.bubble) {
+      this.bubble = makeBubbleSprite();
+      this.bubble.position.set(0, 2.75, 0);
+      this.group.add(this.bubble);
+    }
+    setBubbleText(this.bubble, text);
+    this.bubble.visible = true;
+    this.bubbleShow = duration;
+  }
+
   update(dt, ctx) {
+    if (this.bubbleShow > 0) {
+      this.bubbleShow -= dt;
+      if (this.bubbleShow <= 0 && this.bubble) this.bubble.visible = false;
+    }
+    this.scoldCooldown = Math.max(0, this.scoldCooldown - dt);
     this.brain.update(dt, ctx);
     const b = this.brain;
     this.x = b.x;

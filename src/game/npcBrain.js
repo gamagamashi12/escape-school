@@ -53,6 +53,7 @@ export class NpcBrain {
     this.alertTimer = 0;
     this.drillTimer = 0;
     this.drillYaw = 0;
+    this.pauseTimer = 0;
 
     if (this.kind === 'patrol') {
       this.waypoints = def.waypoints;
@@ -88,6 +89,12 @@ export class NpcBrain {
     this.drillYaw = yaw;
   }
 
+  pauseFor(seconds = 4) {
+    this.pauseTimer = Math.max(this.pauseTimer, seconds);
+    this.currentSpeed = 0;
+    this.moving = false;
+  }
+
   resetToCalm() {
     this.state = this.kind;
     this.suspicion = 0;
@@ -103,6 +110,7 @@ export class NpcBrain {
     this.sighted = false;
     this.bark = null;
     this.waitTimer = 0;
+    this.pauseTimer = 0;
     if (this.kind === 'scan') {
       this.scanTimer = 0;
       this.turning = false;
@@ -320,6 +328,11 @@ export class NpcBrain {
   }
 
   update(dt, ctx) {
+    if (this.pauseTimer > 0) {
+      this.pauseTimer -= dt;
+      this.stopMoving(dt);
+      return;
+    }
     if (this.drillTimer > 0) {
       this.drillTimer -= dt;
       this.visible = false;

@@ -23,6 +23,7 @@ import {
   paperCharges,
   hasTeacherPet,
   hasLockerHide,
+  hasSqueaky,
   activeRewards,
 } from './game/rewards.js';
 import { rankFor, isBetterRank, normalizeProgress, medalsFor } from './game/run.js';
@@ -31,6 +32,7 @@ import { NOISE, movementNoiseRadius } from './game/noise.js';
 import { dailySeed } from './game/rng.js';
 import { variantFor } from './game/variants.js';
 
+const PAR_TOTAL = LEVELS.reduce((sum, level) => sum + (level.parTime || 0), 0) || 600;
 const STORAGE_KEY = 'voxel-school-escape-progress-v2';
 const LEGACY_STORAGE_KEY = 'voxel-school-escape-progress-v1';
 
@@ -79,6 +81,7 @@ let level = null;
 let world = null;
 let menuStudent = null;
 let menuClock = 0;
+let menuLights = null;
 let wasSpotted = false;
 let lastPauseTime = 0;
 let run = createRun();
@@ -204,7 +207,12 @@ function handleAction(action, data) {
       run.pendingToast = `${REWARDS[id].name} acquired`;
       Music.stinger('reward');
       hud.setRewards(activeRewards(run));
-      hud.setVerbHud(hasPaper(run), (run.rewards.decoy || 0) > 0, (run.fireDrillLeft || 0) > 0);
+      hud.setVerbHud(
+        hasPaper(run),
+        (run.rewards.decoy || 0) > 0,
+        (run.fireDrillLeft || 0) > 0,
+        (run.rewards.sticky || 0) > 0
+      );
       beginTransition(currentIndex + 1);
       break;
     }
@@ -341,6 +349,7 @@ function startLevel(index, { keepRun = false, seed = null, daily = false } = {})
   run.levelTime = 0;
   paperChargesLeft = paperCharges(run);
   run.phoneCharges = (run.rewards.decoy || 0) > 0 ? 1 : 0;
+  run.stickyCharges = (run.rewards.sticky || 0) > 0 ? 1 : 0;
   player.disguiseWalk = hasTeacherPet(run);
   player.inLocker = false;
   player.group.visible = true;
@@ -366,7 +375,12 @@ function startLevel(index, { keepRun = false, seed = null, daily = false } = {})
   hud.showHud(def);
   hud.setViewMode('third');
   hud.setRewards(activeRewards(run));
-  hud.setVerbHud(hasPaper(run), (run.rewards.decoy || 0) > 0, (run.fireDrillLeft || 0) > 0);
+  hud.setVerbHud(
+    hasPaper(run),
+    (run.rewards.decoy || 0) > 0,
+    (run.fireDrillLeft || 0) > 0,
+    (run.stickyCharges || 0) > 0
+  );
   hud.update({
     suspicion: 0,
     hasKey: false,
@@ -374,6 +388,7 @@ function startLevel(index, { keepRun = false, seed = null, daily = false } = {})
     paperCharges: paperChargesLeft,
     phoneCharges: run.phoneCharges,
     fireDrillLeft: run.fireDrillLeft || 0,
+    noteCharges: run.stickyCharges,
   });
   if (run.pendingToast) {
     hud.showToast(run.pendingToast);
@@ -546,6 +561,17 @@ function buildMenuScene() {
   const hemi = new THREE.HemisphereLight('#dcebff', '#2a3346', 1.25);
   scene.add(hemi);
 
+  const pink = new THREE.PointLight('#ff5f9e', 18, 16, 2);
+  pink.position.set(-3.4, 3.2, 2.2);
+  scene.add(pink);
+  const cyan = new THREE.PointLight('#4fd8ff', 16, 16, 2);
+  cyan.position.set(3.4, 2.8, -1.8);
+  scene.add(cyan);
+  const warm = new THREE.PointLight('#ffc46b', 12, 12, 2);
+  warm.position.set(0, 4.2, 3);
+  scene.add(warm);
+  menuLights = { pink, cyan, warm };
+
   const key = new THREE.DirectionalLight('#fff3d6', 2.4);
   key.position.set(4, 9, 6);
   key.castShadow = true;
@@ -601,7 +627,7 @@ function showMenu() {
   hud.hideHud();
   hud.hideScreen();
   hud.setRewards([]);
-  hud.setVerbHud(false, false, false);
+  hud.setVerbHud(false, false, false, false);
   Music.play('menu');
   hud.showMenu(LEVELS, progress);
 }
@@ -726,7 +752,12 @@ function completeLevel() {
     }
     sfx('win');
     const total = run.gameTime;
-    const rank = rankFor({ time: total, caught: run.caught, restarts: run.restarts });
+    const rank = rankFor({
+      time: total,
+      caught: run.caught,
+      restarts: run.restarts,
+      par: PAR_TOTAL,
+    });
     const bestRank = isBetterRank(rank, progress.bestRank) ? rank : progress.bestRank;
     const bestTime =
       progress.bestTime == null || total < progress.bestTime ? total : progress.bestTime;
@@ -750,6 +781,7 @@ function completeLevel() {
         usedHallPass: run.usedHallPass,
         caught: run.caught,
         practice: run.practice,
+        par: PAR_TOTAL,
       }),
     });
   } else {
@@ -793,6 +825,12 @@ function updatePlaying(dt) {
     hud.showToast('FIRE DRILL — EVERYONE FREEZE', 1600);
     sfx('alert');
   }
+  if (run.stickyCharges > 0 && input.pressedOnce('KeyT')) {
+    run.stickyCharges -= 1;
+    level.placeStickyNote(player.x, player.z);
+    hud.showToast('STICKY NOTE PLACED', 1100);
+    sfx('ui');
+  }
 
   const def = LEVELS[currentIndex];
 
@@ -807,16 +845,24 @@ function updatePlaying(dt) {
   }
 
   if (player.stepped) {
-    const radius = movementNoiseRadius({
+    let radius = movementNoiseRadius({
       prone: player.prone,
       sneaking: player.sneaking,
       speed: player.speed,
     });
+    if (hasSqueaky(run) && !player.sneaking && !player.prone && player.moving) {
+      radius = Math.max(radius, 2.5);
+    }
     if (radius > 0) {
       level.emitNoise(player.x, player.z, radius, 'step');
       sfx('step', radius >= 3 ? 0.5 : 0.28);
     } else {
       sfx('step', 0.1);
+    }
+    if (radius >= 3 && level.wetFloorAt(player.x, player.z)) {
+      level.emitNoise(player.x, player.z, 5, 'slip');
+      hud.showToast('SLIP!', 700);
+      sfx('land', 0.8);
     }
   }
   if (player.landedThisFrame) {
@@ -1126,6 +1172,7 @@ function updatePlaying(dt) {
     paperCharges: paperChargesLeft,
     phoneCharges: run.phoneCharges,
     fireDrillLeft: run.fireDrillLeft || 0,
+    noteCharges: run.stickyCharges || 0,
     hidden,
   });
 }
@@ -1138,6 +1185,13 @@ function updateMenu(dt) {
     const { armL, armR } = menuStudent.userData.parts;
     armL.rotation.x = Math.sin(menuClock * 1.9) * 0.18;
     armR.rotation.x = -Math.sin(menuClock * 1.9) * 0.18;
+  }
+  if (menuLights) {
+    menuLights.pink.position.x = -3.4 + Math.sin(menuClock * 0.8) * 1.3;
+    menuLights.pink.intensity = 16 + Math.sin(menuClock * 2.1) * 4;
+    menuLights.cyan.position.z = -1.8 + Math.cos(menuClock * 0.7) * 1.1;
+    menuLights.cyan.intensity = 14 + Math.cos(menuClock * 1.7) * 4;
+    menuLights.warm.intensity = 10 + Math.sin(menuClock * 1.3) * 3;
   }
   camera.position.set(Math.sin(menuClock * 0.25) * 0.6, 2.7, 6.6);
   camera.lookAt(-1.55, 1.15, 0);
