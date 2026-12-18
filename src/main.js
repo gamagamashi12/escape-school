@@ -6,7 +6,9 @@ import { Player } from './game/player.js';
 import { Level } from './game/level.js';
 import { LEVELS } from './game/levels.js';
 import { HUD } from './game/hud.js';
-import { sfx } from './game/audio.js';
+import { sfx, setSfxVolume } from './game/audio.js';
+import { loadSettings, saveSettings } from './game/settings.js';
+import { setConeColorblind } from './game/npc.js';
 import {
   REWARDS,
   createRun,
@@ -22,6 +24,7 @@ import {
 } from './game/rewards.js';
 import { rankFor, isBetterRank, normalizeProgress } from './game/run.js';
 import { stepPaperBall } from './game/paperball.js';
+import { NOISE, movementNoiseRadius } from './game/noise.js';
 
 const STORAGE_KEY = 'voxel-school-escape-progress-v2';
 const LEGACY_STORAGE_KEY = 'voxel-school-escape-progress-v1';
@@ -79,6 +82,11 @@ let transitionTimer = 0;
 let paperCooldownLeft = 0;
 let paperBall = null;
 let bossWait = 0;
+let introTimer = 0;
+let bustedTimer = 0;
+let settingsReturn = 'menu';
+let settings = loadSettings(typeof localStorage !== 'undefined' ? localStorage : null);
+const tmpVec = new THREE.Vector3();
 const PAPER_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
 const PAPER_MAT = new THREE.MeshLambertMaterial({ color: '#f4f1e8' });
 
@@ -111,6 +119,43 @@ let progress = loadProgress();
 const hud = new HUD({
   onAction: (action, data) => handleAction(action, data),
 });
+
+function applySettings() {
+  const vol = settings.muted ? 0 : settings.master;
+  setSfxVolume(settings.sfx * vol);
+  camRig.sensitivity = settings.sensitivity;
+  camRig.invertY = settings.invertY;
+  setConeColorblind(settings.colorblindCones);
+  player.reduceMotion = settings.reduceMotion;
+  const shadowOn = settings.shadows !== 'off';
+  if (renderer.shadowMap.enabled !== shadowOn) {
+    renderer.shadowMap.enabled = shadowOn;
+    if (scene) {
+      scene.traverse((o) => {
+        if (o.isMesh && o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of mats) m.needsUpdate = true;
+        }
+      });
+    }
+  }
+  if (scene) {
+    scene.traverse((o) => {
+      if (o.isLight && o.shadow) {
+        const size = settings.shadows === 'low' ? 1024 : 2048;
+        if (o.shadow.mapSize.x !== size) {
+          o.shadow.mapSize.set(size, size);
+          if (o.shadow.map) {
+            o.shadow.map.dispose();
+            o.shadow.map = null;
+          }
+        }
+      }
+    });
+  }
+}
+
+applySettings();
 
 input.onLockLost = () => {
   if (mode === 'playing' && viewMode === 'third') pause();
@@ -158,6 +203,29 @@ function handleAction(action, data) {
     case 'toggle-view':
       toggleView();
       break;
+    case 'settings':
+      settingsReturn = mode === 'paused' ? 'paused' : 'menu';
+      hud.showSettings(settings);
+      break;
+    case 'settings-back':
+      if (settingsReturn === 'paused' && mode === 'paused') hud.showPause(LEVELS[currentIndex]);
+      else showMenu();
+      break;
+    case 'setting-change': {
+      const { key, value } = data;
+      if (key === 'master' || key === 'music' || key === 'sfx') {
+        settings[key] = Math.min(1, Math.max(0, Number(value) / 100));
+      } else if (key === 'sensitivity') {
+        settings.sensitivity = Math.min(2.5, Math.max(0.3, Number(value) / 100));
+      } else if (key === 'invertY' || key === 'colorblindCones' || key === 'reduceMotion') {
+        settings[key] = !!value;
+      } else if (key === 'shadows') {
+        settings.shadows = value;
+      }
+      saveSettings(localStorage, settings);
+      applySettings();
+      break;
+    }
     default:
       break;
   }
@@ -206,6 +274,7 @@ function disposeLevel() {
 
 function startLevel(index, { keepRun = false } = {}) {
   if (index < 0 || index >= LEVELS.length || index >= progress.unlocked) return;
+  const previousIndex = currentIndex;
   if (!keepRun) run = createRun({ practice: index > 0 });
   currentIndex = index;
   const def = LEVELS[index];
@@ -221,7 +290,9 @@ function startLevel(index, { keepRun = false } = {}) {
 
   player.spawn(def.spawn);
   player.speedMult = rewardSpeedMult(run);
+  player.setHidden(false);
   scene.add(player.group);
+  applySettings();
 
   const rangeMult = rewardRangeMult(run);
   if (rangeMult !== 1) {
@@ -246,9 +317,9 @@ function startLevel(index, { keepRun = false } = {}) {
     def.camPitch ?? 0.95
   );
   input.reset();
-  input.enabled = true;
+  input.enabled = false;
   wasSpotted = false;
-  mode = 'playing';
+  const skipIntro = (keepRun && previousIndex === index) || settings.reduceMotion;
 
   hud.hideScreen();
   hud.showHud(def);
@@ -267,8 +338,40 @@ function startLevel(index, { keepRun = false } = {}) {
   } else if (run.grace > 0) {
     hud.showToast(`HEAD START — ${run.grace.toFixed(0)}S`, 1200);
   }
-  input.requestLock();
+
+  if (skipIntro) {
+    mode = 'playing';
+    hud.setIntro(false);
+    input.enabled = true;
+    input.requestLock();
+  } else {
+    mode = 'intro';
+    introTimer = 2.5;
+    hud.setIntro(true);
+    camRig.initialized = true;
+    camRig.lerpRate = 1.15;
+    const f = def.floor;
+    const span = Math.max(f.w, f.d);
+    camRig.pos.set(f.x, Math.max(15, span * 0.62), f.z + span * 0.12);
+    camera.position.copy(camRig.pos);
+    camera.lookAt(player.x, 1, player.z);
+  }
   sfx('ui');
+}
+
+function updateIntro(dt) {
+  introTimer -= dt;
+  camRig.update(dt, player, level.tallCover);
+  level.updateCutaway(camera.position, player, dt);
+  const skip = input.keys.size > 0 || input.pressed.size > 0;
+  if (introTimer <= 0 || skip) {
+    mode = 'playing';
+    camRig.lerpRate = 9;
+    hud.setIntro(false);
+    input.reset();
+    input.enabled = true;
+    input.requestLock();
+  }
 }
 
 function beginTransition(index) {
@@ -445,7 +548,7 @@ function caught() {
     run.hallPassLeft -= 1;
     run.usedHallPass = true;
     run.grace = Math.max(run.grace, 1.6);
-    for (const npc of level.npcs) npc.suspicion = 0;
+    for (const npc of level.npcs) npc.resetToCalm();
     wasSpotted = false;
     const def = LEVELS[currentIndex];
     player.x = def.spawn.x;
@@ -470,14 +573,15 @@ function caught() {
     return;
   }
   run.caught += 1;
-  mode = 'caught';
+  mode = 'busted';
+  bustedTimer = 0.6;
   clearPaperBall();
   input.enabled = false;
   input.releaseLock();
   input.reset();
   sfx('caught');
-  hud.hideScreen();
-  hud.showCaught(LEVELS[currentIndex]);
+  hud.hideHud();
+  hud.showBusted();
 }
 
 function completeLevel() {
@@ -558,6 +662,18 @@ function updatePlaying(dt) {
     level.updateCutaway(camera.position, player, dt);
   }
 
+  if (player.stepped) {
+    const radius = movementNoiseRadius({
+      prone: player.prone,
+      sneaking: player.sneaking,
+      speed: player.speed,
+    });
+    if (radius > 0) level.emitNoise(player.x, player.z, radius, 'step');
+  }
+  if (player.landedThisFrame) {
+    level.emitNoise(player.x, player.z, NOISE.land, 'land');
+  }
+
   // items (keycard / boss keys)
   let nearestItem = null;
   let nearestDist = 1.7;
@@ -626,16 +742,23 @@ function updatePlaying(dt) {
     detectionMult: rewardDetectMult(run),
   });
 
+  for (const npc of level.npcs) {
+    if (npc.caughtPlayer) {
+      caught();
+      return;
+    }
+  }
+
   if (run.grace <= 0) {
     let bossBelowPlayer = false;
     for (const npc of level.npcs) {
-      if (!npc.boss) continue;
       const d = Math.hypot(player.x - npc.x, player.z - npc.z);
-      if (d < 0.85 && player.y < 1.15) {
+      const chaserTouching = npc.chasing || npc.boss;
+      if (chaserTouching && d < 0.85 && player.y < 1.15) {
         caught();
         return;
       }
-      if (d < 1.25 && player.y >= 1.15) bossBelowPlayer = true;
+      if (npc.boss && d < 1.25 && player.y >= 1.15) bossBelowPlayer = true;
     }
     if (bossBelowPlayer) {
       bossWait += dt;
@@ -661,11 +784,6 @@ function updatePlaying(dt) {
   } else if (maxSusp < 0.05) {
     wasSpotted = false;
   }
-  if (maxSusp >= 1) {
-    caught();
-    return;
-  }
-
   const climbTarget = player.prone ? null : player.getClimbTarget(world);
   let prompt = '';
   let promptLocked = false;
@@ -689,6 +807,72 @@ function updatePlaying(dt) {
     prompt = 'Move away to end the conversation';
   }
 
+  let hidden = false;
+  if (!player.seated && run.grace <= 0) {
+    const elev = 1 + 0.15 * Math.min(Math.max(player.y, 0), 2);
+    let inRange = 0;
+    let seen = 0;
+    for (const npc of level.npcs) {
+      const d = Math.hypot(npc.x - player.x, npc.z - player.z);
+      if (d <= npc.range * elev) {
+        inRange += 1;
+        if (npc.brain.visible) seen += 1;
+      }
+    }
+    hidden = inRange > 0 && seen === 0;
+  }
+  player.setHidden(hidden);
+
+  const indicators = [];
+  if (viewMode === 'third' && level) {
+    activeCamera.updateMatrixWorld();
+    for (let i = 0; i < level.npcs.length; i++) {
+      const npc = level.npcs[i];
+      const st = npc.state;
+      const active =
+        npc.suspicion > 0.2 ||
+        st === 'suspicious' ||
+        st === 'investigate' ||
+        st === 'alert' ||
+        st === 'chase';
+      if (!active) continue;
+      tmpVec.set(npc.x, 2.8, npc.z).project(activeCamera);
+      const behind = tmpVec.z > 1;
+      let nx = tmpVec.x;
+      let ny = tmpVec.y;
+      if (behind) {
+        nx = -nx;
+        ny = -ny;
+        if (Math.abs(nx) + Math.abs(ny) < 0.02) ny = 1;
+      }
+      if (!behind && Math.abs(nx) < 0.93 && Math.abs(ny) < 0.88) continue;
+      const ax = Math.abs(nx);
+      const ay = Math.abs(ny);
+      let scale = 1;
+      if (ax > 0.0001 || ay > 0.0001) {
+        scale = Math.min(
+          ax > 0.0001 ? 0.86 / ax : Infinity,
+          ay > 0.0001 ? 0.8 / ay : Infinity
+        );
+      } else {
+        nx = 0;
+        ny = 1;
+        scale = 0.8;
+      }
+      const sx = 0.5 + nx * scale * 0.5;
+      const sy = 0.5 - ny * scale * 0.5;
+      const alertState = st === 'alert' || st === 'chase';
+      indicators.push({
+        id: `npc-${i}`,
+        sx,
+        sy,
+        symbol: alertState ? '!' : '?',
+        color: alertState ? '#ff4d4d' : st === 'investigate' ? '#ff9e3d' : '#ffe066',
+      });
+    }
+  }
+  hud.updateIndicators(indicators);
+
   hud.update({
     suspicion: maxSusp,
     hasKey: player.hasKey,
@@ -701,6 +885,7 @@ function updatePlaying(dt) {
     showLockHint: viewMode === 'third' && !input.locked,
     paperUnlocked: hasPaper(run),
     paperCooldown: paperCooldownLeft,
+    hidden,
   });
 }
 
@@ -718,6 +903,13 @@ function updateMenu(dt) {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') {
+    settings.muted = !settings.muted;
+    saveSettings(localStorage, settings);
+    applySettings();
+    if (mode === 'playing') hud.showToast(settings.muted ? 'MUTED' : 'SOUND ON', 900);
+    return;
+  }
   if (e.code !== 'Escape') return;
   if (mode === 'playing') {
     pause();
@@ -725,6 +917,11 @@ window.addEventListener('keydown', (e) => {
     resume();
   }
 });
+
+input.onPause = () => {
+  if (mode === 'playing') pause();
+  else if (mode === 'paused' && performance.now() - lastPauseTime > 300) resume();
+};
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -739,8 +936,19 @@ function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
 
+  if (input.pollGamepad) input.pollGamepad(dt);
+
   if (mode === 'playing' && level) {
     updatePlaying(dt);
+  } else if (mode === 'intro' && level) {
+    updateIntro(dt);
+  } else if (mode === 'busted') {
+    bustedTimer -= dt;
+    if (bustedTimer <= 0) {
+      mode = 'caught';
+      hud.hideScreen();
+      hud.showCaught(LEVELS[currentIndex]);
+    }
   } else if (mode === 'transition') {
     transitionTimer -= dt;
     if (transitionTimer <= 0) {
@@ -752,7 +960,20 @@ function frame(now) {
     updateMenu(dt);
   }
 
+  let shakeX = 0;
+  let shakeY = 0;
+  if (mode === 'busted' && !settings.reduceMotion) {
+    const s = Math.max(0, bustedTimer / 0.6);
+    shakeX = (Math.random() - 0.5) * 0.3 * s;
+    shakeY = (Math.random() - 0.5) * 0.22 * s;
+    activeCamera.position.x += shakeX;
+    activeCamera.position.y += shakeY;
+  }
   if (scene) renderer.render(scene, activeCamera);
+  if (shakeX || shakeY) {
+    activeCamera.position.x -= shakeX;
+    activeCamera.position.y -= shakeY;
+  }
   input.clearFrame();
   requestAnimationFrame(frame);
 }

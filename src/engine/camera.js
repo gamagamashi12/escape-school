@@ -14,6 +14,9 @@ export class ThirdPersonCamera {
     this.pos = new THREE.Vector3();
     this.look = new THREE.Vector3();
     this.initialized = false;
+    this.sensitivity = 1;
+    this.invertY = false;
+    this.lerpRate = 9;
   }
 
   reset(yaw, pitch = 0.95) {
@@ -24,8 +27,13 @@ export class ThirdPersonCamera {
 
   update(dt, player, tallCover = []) {
     const { dx, dy } = this.input.consumeMouse();
-    this.yaw -= dx * 0.0035;
-    this.pitch = clamp(this.pitch + dy * 0.0028, 0.28, 1.25);
+    const sens = this.sensitivity ?? 1;
+    this.yaw -= dx * 0.0035 * sens;
+    this.pitch = clamp(
+      this.pitch + dy * 0.0028 * sens * (this.invertY ? -1 : 1),
+      0.28,
+      1.25
+    );
 
     this.look.set(player.x, player.y + 1.15, player.z);
     const horizontal = this.dist * Math.cos(this.pitch);
@@ -58,7 +66,7 @@ export class ThirdPersonCamera {
       this.pos.set(desiredX, camY, desiredZ);
       this.initialized = true;
     } else {
-      const k = 1 - Math.exp(-dt * 9);
+      const k = 1 - Math.exp(-dt * (this.lerpRate ?? 9));
       this.pos.x += (desiredX - this.pos.x) * k;
       this.pos.y += (camY - this.pos.y) * k;
       this.pos.z += (desiredZ - this.pos.z) * k;

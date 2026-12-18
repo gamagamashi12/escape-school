@@ -22,6 +22,16 @@ export class Player {
     this.root.add(this.model);
     this.group = this.root;
     this.parts = this.model.userData.parts;
+    this.tintParts = [];
+    this.model.traverse((obj) => {
+      if (obj.isMesh && obj.material) {
+        obj.material = obj.material.clone();
+        this.tintParts.push({ material: obj.material, base: obj.material.color.clone() });
+      }
+    });
+    this.hiddenFlag = false;
+    this.hiddenBlend = 0;
+    this.reduceMotion = false;
 
     // Floor marker so the player is easy to spot (especially in top view)
     const markerMat = new THREE.MeshBasicMaterial({
@@ -72,6 +82,10 @@ export class Player {
     this.idleClock = 0;
     this.turnLean = 0;
     this.turnLeanTarget = 0;
+    this.stepIndex = 0;
+    this.prevStepIndex = 0;
+    this.stepped = false;
+    this.landedThisFrame = false;
   }
 
   spawn(spawnDef) {
@@ -100,6 +114,10 @@ export class Player {
     this.wasAirborne = false;
     this.turnLean = 0;
     this.turnLeanTarget = 0;
+    this.stepIndex = 0;
+    this.prevStepIndex = 0;
+    this.stepped = false;
+    this.landedThisFrame = false;
 
     const { legL, legR, armL, armR } = this.parts;
     this.root.position.set(this.x, 0, this.z);
@@ -158,6 +176,10 @@ export class Player {
     return best;
   }
 
+  setHidden(hidden) {
+    this.hiddenFlag = !!hidden;
+  }
+
   climb(rect) {
     const insetX = Math.min(0.18, Math.max(0.02, rect.w / 2 - 0.02));
     const insetZ = Math.min(0.18, Math.max(0.02, rect.d / 2 - 0.02));
@@ -169,6 +191,8 @@ export class Player {
   }
 
   update(dt, input, camYaw, world) {
+    this.stepped = false;
+    this.landedThisFrame = false;
     const up = input.down('KeyW') || input.down('ArrowUp');
     const down = input.down('KeyS') || input.down('ArrowDown');
     const left = input.down('KeyA') || input.down('ArrowLeft');
@@ -280,6 +304,9 @@ export class Player {
     }
     const speedRatio = clamp(this.animSpeed / Math.max(0.2, speed * speedMult), 0, 1.35);
     this.walkPhase += dt * (this.prone ? 5.5 : this.sneaking ? 7.5 : 10.5) * speedRatio;
+    this.stepIndex = Math.floor(this.walkPhase / Math.PI);
+    if (this.moving && this.stepIndex !== this.prevStepIndex) this.stepped = true;
+    this.prevStepIndex = this.stepIndex;
 
     // vertical movement: gravity, jumping, landing on furniture tops
     const support = this.computeSupport(world.colliders);
@@ -297,7 +324,10 @@ export class Player {
       this.vy = 0;
     }
     const airborneNow = this.y > support + 0.02 || this.vy > 0.2;
-    if (wasAirborne && !airborneNow) this.landSquash = 1;
+    if (wasAirborne && !airborneNow) {
+      this.landSquash = this.reduceMotion ? 0 : 1;
+      this.landedThisFrame = true;
+    }
     this.airBlend += ((airborneNow ? 1 : 0) - this.airBlend) * (1 - Math.exp(-dt * 12));
     this.landSquash *= Math.exp(-dt * 8);
 
@@ -315,6 +345,11 @@ export class Player {
     );
     this.proneBlend = lerp(this.proneBlend, this.prone ? 1 : 0, k);
     this.turnLean = lerp(this.turnLean, this.turnLeanTarget, 1 - Math.exp(-dt * 10));
+    this.hiddenBlend += ((this.hiddenFlag ? 1 : 0) - this.hiddenBlend) * (1 - Math.exp(-dt * 10));
+    const dark = 1 - 0.4 * this.hiddenBlend;
+    for (const part of this.tintParts) {
+      part.material.color.copy(part.base).multiplyScalar(dark);
+    }
 
     const { legL, legR, armL, armR, head } = this.parts;
     const moveBlend = clamp(this.animSpeed / Math.max(0.2, this.animBaseSpeed), 0, 1);
@@ -363,7 +398,10 @@ export class Player {
     armR.rotation.z = 0.06;
     head.rotation.x = this.crouchBlend * 0.16 + this.proneBlend * 0.28;
 
-    const bob = this.moving && !this.seated && !this.prone ? Math.abs(Math.sin(this.walkPhase)) * 0.04 : 0;
+    const bob =
+      this.moving && !this.seated && !this.prone && !this.reduceMotion
+        ? Math.abs(Math.sin(this.walkPhase)) * 0.04
+        : 0;
     const crouchScale = 1 - this.crouchBlend * 0.28;
     const squash = 1 - this.landSquash * 0.07 + this.airBlend * 0.04;
     this.model.position.y = -this.seatBlend * 0.36 + this.proneBlend * 0.24;

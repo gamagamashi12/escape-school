@@ -17,6 +17,9 @@ export class Input {
     this.locked = false;
     this.enabled = false;
     this.allowLock = true;
+    this.virtualKeys = new Set();
+    this.gamepadPrev = [];
+    this.onPause = null;
 
     window.addEventListener('keydown', (e) => {
       if (PREVENT_KEYS.has(e.code)) e.preventDefault();
@@ -82,8 +85,58 @@ export class Input {
     }
   }
 
+  pollGamepad(dt = 0) {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    let pad = null;
+    try {
+      const pads = navigator.getGamepads();
+      for (const p of pads) {
+        if (p && p.connected) {
+          pad = p;
+          break;
+        }
+      }
+    } catch {
+      return;
+    }
+    this.virtualKeys.clear();
+    if (!pad) {
+      this.gamepadPrev = [];
+      return;
+    }
+    const pressed = (i) => !!pad.buttons[i]?.pressed;
+    const prev = this.gamepadPrev;
+    const edge = (i) => {
+      const now = pressed(i);
+      const was = !!prev[i];
+      prev[i] = now;
+      return now && !was;
+    };
+    const deadzone = 0.28;
+    const ax = pad.axes[0] || 0;
+    const ay = pad.axes[1] || 0;
+    if (ax < -deadzone) this.virtualKeys.add('KeyA');
+    if (ax > deadzone) this.virtualKeys.add('KeyD');
+    if (ay < -deadzone) this.virtualKeys.add('KeyW');
+    if (ay > deadzone) this.virtualKeys.add('KeyS');
+    const rx = pad.axes[2] || 0;
+    const ry = pad.axes[3] || 0;
+    if (Math.abs(rx) > 0.18) this.mouseDX += rx * dt * 900;
+    if (Math.abs(ry) > 0.18) this.mouseDY += ry * dt * 700;
+    if (pressed(6)) this.virtualKeys.add('ShiftLeft');
+
+    const map = { 0: 'Space', 1: 'KeyC', 2: 'KeyE', 3: 'KeyV', 5: 'KeyQ' };
+    for (const [idx, code] of Object.entries(map)) {
+      if (edge(Number(idx))) this.pressed.add(code);
+    }
+    const startNow = pressed(9);
+    const startWas = !!prev[9];
+    prev[9] = startNow;
+    if (startNow && !startWas && this.onPause) this.onPause();
+  }
+
   down(code) {
-    return this.keys.has(code);
+    return this.keys.has(code) || this.virtualKeys.has(code);
   }
 
   pressedOnce(code) {
@@ -108,6 +161,7 @@ export class Input {
 
   reset() {
     this.keys.clear();
+    this.virtualKeys.clear();
     this.pressed.clear();
     this.mouseDX = 0;
     this.mouseDY = 0;

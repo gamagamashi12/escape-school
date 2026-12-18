@@ -108,9 +108,36 @@ export class HUD {
       if (!btn || btn.disabled) return;
       this.onAction(btn.dataset.action, btn.dataset);
     };
+    const handleSetting = (e) => {
+      const input = e.target.closest('[data-setting]');
+      if (!input) return;
+      const key = input.dataset.setting;
+      const value =
+        input.type === 'checkbox'
+          ? input.checked
+          : input.type === 'range'
+            ? Number(input.value)
+            : input.value;
+      this.onAction('setting-change', { key, value });
+      if (input.type === 'range') {
+        const valEl = this.screenEl.querySelector(`[data-setting-val="${key}"]`);
+        if (valEl) {
+          const fmt = input.dataset.format;
+          valEl.textContent =
+            fmt === 'percent'
+              ? `${Math.round(value)}%`
+              : fmt === 'sens'
+                ? `${(value / 100).toFixed(1)}×`
+                : String(value);
+        }
+      }
+    };
     this.screenEl.addEventListener('click', handleClick);
+    this.screenEl.addEventListener('input', handleSetting);
+    this.screenEl.addEventListener('change', handleSetting);
     this.hudEl.addEventListener('click', handleClick);
     this.els = {};
+    this.indicatorPool = new Map();
     this.runnerRaf = null;
     this.toastTimeout = null;
     this.buildHud();
@@ -134,7 +161,9 @@ export class HUD {
         <div class="hud-chip keys" data-el="keys" style="display:none"><span class="swatch gold"></span><span data-el="keysText">KEYS 0/3</span></div>
         <div class="hud-chip key" data-el="key" style="display:none"><span class="swatch"></span>KEYCARD</div>
         <div class="hud-chip state" data-el="state" style="display:none">CRAWLING</div>
+        <div class="hud-chip state hidden" data-el="hiddenChip" style="display:none">HIDDEN</div>
       </div>
+      <div class="hud-indicators" data-el="indicators"></div>
       <div class="hud-toast" data-el="toast"></div>
       <div class="hud-lock-hint" data-el="lockHint">Click the game to look around</div>
       <div class="hud-prompt" data-el="prompt"></div>
@@ -161,7 +190,40 @@ export class HUD {
   }
 
   hideHud() {
-    this.hudEl.classList.remove('visible');
+    this.hudEl.classList.remove('visible', 'hud-intro');
+  }
+
+  setIntro(active) {
+    this.hudEl.classList.toggle('hud-intro', !!active);
+  }
+
+  updateIndicators(items = []) {
+    const el = this.els.indicators;
+    if (!el) return;
+    const seen = new Set();
+    for (const item of items) {
+      seen.add(item.id);
+      let div = this.indicatorPool.get(item.id);
+      if (!div) {
+        div = document.createElement('div');
+        div.className = 'hud-indicator';
+        div.innerHTML = '<span class="ind-arrow">▲</span><span class="ind-symbol"></span>';
+        el.appendChild(div);
+        this.indicatorPool.set(item.id, div);
+      }
+      div.style.display = 'flex';
+      div.style.left = `${item.sx * 100}%`;
+      div.style.top = `${item.sy * 100}%`;
+      div.style.color = item.color;
+      div.style.setProperty(
+        '--ang',
+        `${(Math.atan2(item.sx - 0.5, -(item.sy - 0.5)) * 180) / Math.PI}deg`
+      );
+      div.querySelector('.ind-symbol').textContent = item.symbol;
+    }
+    for (const [id, div] of this.indicatorPool) {
+      if (!seen.has(id)) div.style.display = 'none';
+    }
   }
 
   setViewMode(viewMode) {
@@ -209,8 +271,10 @@ export class HUD {
     showLockHint = false,
     paperUnlocked = false,
     paperCooldown = 0,
+    hidden = false,
   }) {
     const det = this.els.detection;
+    det.classList.toggle('danger', suspicion > 0.7);
     if (suspicion > 0.01) {
       det.classList.add('show');
       const pct = Math.min(100, Math.round(suspicion * 100));
@@ -226,6 +290,9 @@ export class HUD {
     if (showKeys) this.els.keysText.textContent = `KEYS ${keys}/${keysTotal}`;
     this.els.state.style.display = stateChip ? 'flex' : 'none';
     if (stateChip) this.els.state.textContent = stateChip;
+    if (this.els.hiddenChip) {
+      this.els.hiddenChip.style.display = hidden ? 'flex' : 'none';
+    }
 
     this.els.paper.style.display = paperUnlocked ? 'flex' : 'none';
     if (paperUnlocked) {
@@ -272,6 +339,7 @@ export class HUD {
 
     this.openScreen(`
       <div class="menu-panel panel">
+        <button class="menu-settings-btn" data-action="settings">Settings</button>
         <h1 class="menu-title">School<span>Escape</span></h1>
         <div class="menu-levels">${cards}</div>
       </div>
@@ -369,8 +437,73 @@ export class HUD {
         <div class="btn-row">
           <button class="btn primary" data-action="resume">Resume</button>
           <button class="btn" data-action="retry">Restart Level</button>
+          <button class="btn" data-action="settings">Settings</button>
           <button class="btn danger" data-action="quit-run">Quit Run</button>
         </div>
+      </div>
+    `);
+  }
+
+  showSettings(settings) {
+    const pct = (k) => Math.round((settings[k] ?? 0) * 100);
+    this.openScreen(`
+      <div class="panel wide settings-panel">
+        <div class="eyebrow">Options</div>
+        <h2 class="title">Settings</h2>
+        <div class="settings-grid">
+          <label class="setting-row">
+            <span>Master volume</span>
+            <input type="range" min="0" max="100" value="${pct('master')}" data-setting="master" data-format="percent" />
+            <span class="setting-val" data-setting-val="master">${pct('master')}%</span>
+          </label>
+          <label class="setting-row">
+            <span>Music volume</span>
+            <input type="range" min="0" max="100" value="${pct('music')}" data-setting="music" data-format="percent" />
+            <span class="setting-val" data-setting-val="music">${pct('music')}%</span>
+          </label>
+          <label class="setting-row">
+            <span>SFX volume</span>
+            <input type="range" min="0" max="100" value="${pct('sfx')}" data-setting="sfx" data-format="percent" />
+            <span class="setting-val" data-setting-val="sfx">${pct('sfx')}%</span>
+          </label>
+          <label class="setting-row">
+            <span>Mouse sensitivity</span>
+            <input type="range" min="30" max="250" value="${Math.round((settings.sensitivity ?? 1) * 100)}" data-setting="sensitivity" data-format="sens" />
+            <span class="setting-val" data-setting-val="sensitivity">${(settings.sensitivity ?? 1).toFixed(1)}×</span>
+          </label>
+          <label class="setting-row check">
+            <span>Invert Y</span>
+            <input type="checkbox" ${settings.invertY ? 'checked' : ''} data-setting="invertY" />
+          </label>
+          <label class="setting-row check">
+            <span>Colorblind-safe cones</span>
+            <input type="checkbox" ${settings.colorblindCones ? 'checked' : ''} data-setting="colorblindCones" />
+          </label>
+          <label class="setting-row check">
+            <span>Reduce motion</span>
+            <input type="checkbox" ${settings.reduceMotion ? 'checked' : ''} data-setting="reduceMotion" />
+          </label>
+          <label class="setting-row">
+            <span>Shadow quality</span>
+            <select data-setting="shadows">
+              ${['off', 'low', 'high']
+                .map((v) => `<option value="${v}" ${settings.shadows === v ? 'selected' : ''}>${v.toUpperCase()}</option>`)
+                .join('')}
+            </select>
+          </label>
+        </div>
+        <p class="settings-note">Press M during play to mute / unmute. Changes save automatically.</p>
+        <div class="btn-row">
+          <button class="btn primary" data-action="settings-back">Back</button>
+        </div>
+      </div>
+    `);
+  }
+
+  showBusted() {
+    this.openScreen(`
+      <div class="busted-overlay">
+        <div class="busted-stamp">BUSTED!</div>
       </div>
     `);
   }

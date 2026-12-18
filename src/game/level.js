@@ -5,6 +5,7 @@ import { AmbientStudent } from './ambient.js';
 import { WALL_TOP, computeLayout } from './layout.js';
 import { segmentIntersectsRect } from '../engine/collision.js';
 import { hasLineOfSight } from './detection.js';
+import { gridFromColliders, findPath, smoothPath, pathLength } from './navgrid.js';
 
 const WALL_H = 3.2;
 const WALL_CUTAWAY_OPACITY = 0.2;
@@ -364,6 +365,7 @@ export class Level {
       this.proneColliders.push(this.doorCollider);
       this.doorColliderActive = true;
     }
+    this.navGrid = gridFromColliders(def, this.colliders);
     this.npcs = [];
     this.students = [];
     this.items = [];
@@ -385,7 +387,7 @@ export class Level {
     if (def.keycard) this.buildItem(def.keycard, 'keycard');
     for (const pickup of def.pickups || []) this.buildItem(pickup, 'key');
     for (const npcDef of def.npcs || []) {
-      const npc = new NPC(npcDef);
+      const npc = new NPC(npcDef, this.navGrid);
       this.npcs.push(npc);
       this.group.add(npc.group);
     }
@@ -709,12 +711,28 @@ export class Level {
     this.items.splice(idx, 1);
   }
 
+  pathDistance(ax, az, bx, bz) {
+    if (!this.navGrid) return Infinity;
+    const raw = findPath(this.navGrid, { x: ax, z: az }, { x: bx, z: bz });
+    if (!raw) return Infinity;
+    return pathLength(smoothPath(this.navGrid, raw));
+  }
+
   distract(x, z, radius = 6) {
     for (const npc of this.npcs) {
       if (npc.boss && npc.chasing) continue;
       if (Math.hypot(npc.x - x, npc.z - z) > radius) continue;
       const visible = hasLineOfSight(x, z, npc.x, npc.z, this.tallCover, [], false, 0);
-      if (visible) npc.distract(x, z);
+      if (visible || this.pathDistance(x, z, npc.x, npc.z) <= radius) npc.distract(x, z);
+    }
+  }
+
+  emitNoise(x, z, radius) {
+    if (!radius || radius <= 0) return;
+    for (const npc of this.npcs) {
+      if (npc.boss && npc.chasing) continue;
+      if (Math.hypot(npc.x - x, npc.z - z) > radius) continue;
+      if (this.pathDistance(x, z, npc.x, npc.z) <= radius) npc.hearNoise(x, z);
     }
   }
 
