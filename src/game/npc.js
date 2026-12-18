@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeCharacter, PALETTES } from '../engine/voxel.js';
 import { raycastRects } from '../engine/collision.js';
 import { NpcBrain } from './npcBrain.js';
+import { bark } from './audio.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -137,6 +138,7 @@ export class NPC {
     this.x = this.brain.x;
     this.z = this.brain.z;
     this.yaw = this.brain.yaw;
+    this.lastAlertState = '';
 
     this.group = new THREE.Group();
     this.model = makeCharacter(PALETTES[def.palette] || PALETTES.teacher);
@@ -197,6 +199,12 @@ export class NPC {
     this.yaw = b.yaw;
     this.moving = b.moving;
     this.walkPhase = b.walkPhase;
+    if (b.state !== this.lastAlertState) {
+      const pitch = this.def.palette === 'principal' ? 3 : this.def.palette === 'security' ? 2 : 1;
+      if (b.state === 'suspicious' || b.state === 'investigate') bark(pitch);
+      else if (b.state === 'alert' || b.state === 'chase') bark(pitch + 2);
+      this.lastAlertState = b.state;
+    }
 
     const moveBlend = clamp(b.currentSpeed / Math.max(1, b.speed || 2), 0, 1);
     const bob = this.moving ? Math.abs(Math.sin(this.walkPhase)) * 0.038 * moveBlend : 0;

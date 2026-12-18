@@ -6,7 +6,8 @@ import { Player } from './game/player.js';
 import { Level } from './game/level.js';
 import { LEVELS } from './game/levels.js';
 import { HUD } from './game/hud.js';
-import { sfx, setSfxVolume } from './game/audio.js';
+import { sfx, setVolumes, initAudio } from './game/audio.js';
+import { Music } from './game/music.js';
 import { loadSettings, saveSettings } from './game/settings.js';
 import { setConeColorblind } from './game/npc.js';
 import {
@@ -82,6 +83,8 @@ let transitionTimer = 0;
 let paperCooldownLeft = 0;
 let paperBall = null;
 let bossWait = 0;
+let heartbeatTimer = 0;
+let audioUnlocked = false;
 let introTimer = 0;
 let bustedTimer = 0;
 let settingsReturn = 'menu';
@@ -121,8 +124,12 @@ const hud = new HUD({
 });
 
 function applySettings() {
-  const vol = settings.muted ? 0 : settings.master;
-  setSfxVolume(settings.sfx * vol);
+  setVolumes({
+    master: settings.master,
+    sfx: settings.sfx,
+    music: settings.music,
+    muted: settings.muted,
+  });
   camRig.sensitivity = settings.sensitivity;
   camRig.invertY = settings.invertY;
   setConeColorblind(settings.colorblindCones);
@@ -183,6 +190,7 @@ function handleAction(action, data) {
       if (!REWARDS[id] || mode !== 'reward') break;
       addReward(run, id);
       run.pendingToast = `${REWARDS[id].name} acquired`;
+      Music.stinger('reward');
       hud.setRewards(activeRewards(run));
       hud.setPaperUnlocked(hasPaper(run));
       beginTransition(currentIndex + 1);
@@ -319,6 +327,8 @@ function startLevel(index, { keepRun = false } = {}) {
   input.reset();
   input.enabled = false;
   wasSpotted = false;
+  heartbeatTimer = 0;
+  Music.play(def.id);
   const skipIntro = (keepRun && previousIndex === index) || settings.reduceMotion;
 
   hud.hideScreen();
@@ -497,6 +507,7 @@ function showMenu() {
   hud.hideScreen();
   hud.setRewards([]);
   hud.setPaperUnlocked(false);
+  Music.play('menu');
   hud.showMenu(LEVELS, progress);
 }
 
@@ -568,6 +579,7 @@ function caught() {
       def.camPitch ?? 0.95
     );
     clearPaperBall();
+    Music.stinger('hallpass');
     hud.showToast('HALL PASS USED — ONE FREE SAVE', 2200);
     sfx('alert');
     return;
@@ -579,6 +591,8 @@ function caught() {
   input.enabled = false;
   input.releaseLock();
   input.reset();
+  Music.stinger('caught');
+  Music.stop(0.9);
   sfx('caught');
   hud.hideHud();
   hud.showBusted();
@@ -599,6 +613,8 @@ function completeLevel() {
   input.reset();
   hud.hideHud();
   clearPaperBall();
+  Music.stinger('clear');
+  Music.play('results');
   if (isLast) {
     mode = 'win';
     if (run.practice) {
@@ -668,7 +684,12 @@ function updatePlaying(dt) {
       sneaking: player.sneaking,
       speed: player.speed,
     });
-    if (radius > 0) level.emitNoise(player.x, player.z, radius, 'step');
+    if (radius > 0) {
+      level.emitNoise(player.x, player.z, radius, 'step');
+      sfx('step', radius >= 3 ? 0.5 : 0.28);
+    } else {
+      sfx('step', 0.1);
+    }
   }
   if (player.landedThisFrame) {
     level.emitNoise(player.x, player.z, NOISE.land, 'land');
@@ -692,6 +713,7 @@ function updatePlaying(dt) {
     else player.keys += 1;
     nearestItem = null;
     sfx('pickup');
+    Music.stinger('key');
   } else if (interactPressed && level.chatCandidate && !player.seated) {
     level.chatCandidate.startChat();
     level.chatTarget = level.chatCandidate;
@@ -780,9 +802,32 @@ function updatePlaying(dt) {
   if (maxSusp > run.maxSuspicion) run.maxSuspicion = maxSusp;
   if (maxSusp > 0.22 && !wasSpotted) {
     sfx('alert');
+    Music.stinger('spotted');
     wasSpotted = true;
   } else if (maxSusp < 0.05) {
     wasSpotted = false;
+  }
+
+  let intensity = 0;
+  if (level.npcs.some((n) => n.state === 'chase' || n.chasing)) intensity = 3;
+  else if (maxSusp > 0.6 || level.npcs.some((n) => n.state === 'alert')) intensity = 2;
+  else if (
+    level.npcs.some((n) => n.state === 'suspicious' || n.state === 'investigate') ||
+    maxSusp > 0.05
+  ) {
+    intensity = 1;
+  }
+  Music.setIntensity(intensity);
+
+  if (maxSusp > 0.3) {
+    heartbeatTimer -= dt;
+    if (heartbeatTimer <= 0) {
+      const rate = 60 + 80 * Math.min(1, (maxSusp - 0.3) / 0.7);
+      sfx('heartbeat', 0.45 + 0.55 * Math.min(1, maxSusp));
+      heartbeatTimer = 60 / rate;
+    }
+  } else {
+    heartbeatTimer = 0;
   }
   const climbTarget = player.prone ? null : player.getClimbTarget(world);
   let prompt = '';
@@ -977,6 +1022,20 @@ function frame(now) {
   input.clearFrame();
   requestAnimationFrame(frame);
 }
+
+function unlockAudio() {
+  const ctx = initAudio();
+  if (!ctx) return;
+  Music.init(ctx);
+  if (!audioUnlocked) {
+    audioUnlocked = true;
+    if (mode === 'menu') Music.play('menu');
+    else if (level) Music.play(LEVELS[currentIndex].id);
+  }
+}
+
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
 
 showMenu();
 requestAnimationFrame(frame);
