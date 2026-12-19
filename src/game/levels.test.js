@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { LEVELS } from './levels.js';
+import { LEVELS, EXTRA_ROOMS } from './levels.js';
+import { SCHOOLS, resolveSchoolRoom } from './schools.js';
 import { computeLayout, circleBlocked } from './layout.js';
 
 const STEP = 0.25;
@@ -82,7 +83,18 @@ function segmentIssues(a, b, radius, colliders, label, issues) {
   }
 }
 
-describe.each(LEVELS.map((def) => [def.name, def]))('level data: %s', (name, def) => {
+const LEVEL_CASES = [
+  ...LEVELS.map((def) => [def.name, def]),
+  ...EXTRA_ROOMS.map((def) => [def.name, def]),
+  ...SCHOOLS.flatMap((school) =>
+    school.rooms.map((entry, i) => [
+      `${school.short} / ${entry.name}`,
+      resolveSchoolRoom(school, i),
+    ])
+  ),
+];
+
+describe.each(LEVEL_CASES)('level data: %s', (name, def) => {
   const { colliders } = computeLayout(def);
 
   it('spawn is clear and inside the floor', () => {

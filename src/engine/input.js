@@ -125,7 +125,7 @@ export class Input {
     if (Math.abs(ry) > 0.18) this.mouseDY += ry * dt * 700;
     if (pressed(6)) this.virtualKeys.add('ShiftLeft');
 
-    const map = { 0: 'Space', 1: 'KeyC', 2: 'KeyE', 3: 'KeyV', 5: 'KeyQ' };
+    const map = { 0: 'Space', 1: 'KeyC', 2: 'KeyE', 5: 'KeyQ' };
     for (const [idx, code] of Object.entries(map)) {
       if (edge(Number(idx))) this.pressed.add(code);
     }

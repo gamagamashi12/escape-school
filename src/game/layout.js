@@ -1,3 +1,5 @@
+import { normalizeFloors, normalizeStairs } from './vertical.js';
+
 export const WALL_TOP = 3.2;
 
 export const PROP_DIMS = {
@@ -45,6 +47,10 @@ function propSize(prop) {
     },
     cover: dims.cover,
   };
+}
+
+export function getPropShape(prop) {
+  return propSize(prop);
 }
 
 export function computeLayout(def) {
@@ -108,7 +114,92 @@ export function circleHitsRect(x, z, radius, r) {
 
 export function circleBlocked(x, z, radius, rects) {
   for (const r of rects) {
+    if (r.disabled) continue;
     if (circleHitsRect(x, z, radius, r)) return true;
   }
   return false;
+}
+
+function withFloor(rect, base, floorIndex) {
+  return { ...rect, base, top: base + rect.top, floor: floorIndex };
+}
+
+export function computeFloorLayout(floorDef, floorY = 0, floorIndex = 0) {
+  const colliders = [];
+  const tallCover = [];
+  const lowCover = [];
+  const add = (rect, cover) => {
+    const world = withFloor(rect, floorY, floorIndex);
+    colliders.push(world);
+    if (cover === 'tall') tallCover.push(world);
+    else if (cover === 'low') lowCover.push(world);
+  };
+  for (const w of floorDef.walls || []) {
+    add(
+      {
+        x: w.x,
+        z: w.z,
+        w: w.w,
+        d: w.d,
+        top: WALL_TOP,
+        climbable: false,
+        crawlUnder: false,
+      },
+      'tall'
+    );
+  }
+  for (const b of floorDef.blocks || []) {
+    add(
+      {
+        x: b.x,
+        z: b.z,
+        w: b.w,
+        d: b.d,
+        top: WALL_TOP,
+        climbable: false,
+        crawlUnder: false,
+      },
+      'tall'
+    );
+  }
+  for (const prop of floorDef.props || []) {
+    const size = propSize(prop);
+    if (size) add(size.rect, size.cover);
+  }
+  return { colliders, tallCover, lowCover };
+}
+
+export function computeBuildingLayout(def) {
+  const floors = normalizeFloors(def);
+  const stairs = normalizeStairs(def, floors);
+  const floorLayouts = floors.map((f) => {
+    const layout = computeFloorLayout(f, f.y, f.index);
+    return {
+      ...layout,
+      index: f.index,
+      y: f.y,
+      floor: f.floor,
+      floorDef: f,
+    };
+  });
+  const slabs = floors.map((f) => {
+    const holes = [...(f.holes || [])];
+    for (const stair of stairs) {
+      const fromY = floors[stair.from]?.y ?? 0;
+      const toY = floors[stair.to]?.y ?? 0;
+      if (fromY !== toY && f.y === Math.max(fromY, toY)) {
+        holes.push({ x: stair.x, z: stair.z, w: stair.w, d: stair.d });
+      }
+    }
+    return {
+      index: f.index,
+      y: f.y,
+      x: f.floor.x,
+      z: f.floor.z,
+      w: f.floor.w,
+      d: f.floor.d,
+      holes,
+    };
+  });
+  return { floors: floorLayouts, slabs, stairs, floorDefs: floors };
 }

@@ -3,10 +3,18 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BOX, box, makeCheckerTexture, makeLabelMesh } from '../engine/voxel.js';
 import { NPC } from './npc.js';
 import { AmbientStudent } from './ambient.js';
-import { WALL_TOP, computeLayout } from './layout.js';
+import { WALL_TOP, computeBuildingLayout } from './layout.js';
 import { segmentIntersectsRect } from '../engine/collision.js';
 import { hasLineOfSight, inVisionCone } from './detection.js';
 import { gridFromColliders, findPath, smoothPath, pathLength } from './navgrid.js';
+import {
+  normalizeFloors,
+  floorRefToIndex,
+  createElevatorState,
+  requestElevator as requestElevatorState,
+  stepElevator,
+  elevatorNextStop,
+} from './vertical.js';
 
 const WALL_H = 3.2;
 const WALL_CUTAWAY_OPACITY = 0.2;
@@ -340,187 +348,280 @@ export class Level {
   constructor(def) {
     this.def = def;
     this.group = new THREE.Group();
-    const layout = computeLayout(def);
-    this.colliders = layout.colliders;
-    this.tallCover = layout.tallCover;
-    this.lowCover = layout.lowCover;
-    this.proneColliders = this.colliders.filter((c) => !c.crawlUnder);
-    this.climbables = this.colliders.filter((c) => c.climbable);
-    this.doorCollider = null;
-    this.doorColliderActive = false;
-    if (def.door) {
-      const rot = def.door.rot ?? 0;
-      const swapped = ((rot % 180) + 180) % 180 !== 0;
-      const width = def.door.width ?? 2.2;
-      this.doorCollider = {
-        x: def.door.x,
-        z: def.door.z,
-        w: swapped ? 0.5 : width,
-        d: swapped ? width : 0.5,
-        top: WALL_TOP,
-        climbable: false,
-        crawlUnder: false,
-      };
-      this.colliders.push(this.doorCollider);
-      this.tallCover.push(this.doorCollider);
-      this.proneColliders.push(this.doorCollider);
-      this.doorColliderActive = true;
-    }
-    this.navGrid = gridFromColliders(def, this.colliders);
-    this.lockers = this.colliders.filter((c) => c.top === 2.3 && c.climbable);
-    this.wetFloors = [];
-    this.stickyNotes = [];
-    this.npcs = [];
-    this.students = [];
-    this.items = [];
+    this.floors = normalizeFloors(def);
+    this.building = computeBuildingLayout(def);
+    this.elevatorDef = def.elevator || null;
+    this.elevatorState = this.elevatorDef ? createElevatorState(def, this.floors) : null;
+    this.elevatorCar = null;
+    this.elevatorDoors = [];
+    this.time = 0;
+    this.active = null;
+    this.activeFloorIndex = -1;
+    this.floorData = [];
+    this.floorGroups = [];
+    this.propRoot = null;
+    this.wallOccluders = [];
     this.exitVisuals = null;
     this.door = null;
     this.chatTarget = null;
     this.chatCandidate = null;
-    this.wallOccluders = [];
-    this.time = 0;
+    this.world = null;
 
-    this.propRoot = new THREE.Group();
-    this.group.add(this.propRoot);
-    this.buildFloor();
-    this.buildWalls();
-    this.buildBlocks();
-    for (const prop of def.props || []) this.buildProp(prop);
-    this.mergeStaticProps();
-    for (const sign of def.signs || []) this.buildSign(sign);
-    if (def.court) this.buildCourt(def.court);
-    this.buildExit(def.exit);
-    if (def.door) this.door = buildDoor(this.group, def.door);
-    if (def.keycard) this.buildItem(def.keycard, 'keycard');
-    for (const pickup of def.pickups || []) this.buildItem(pickup, 'key');
-    for (const npcDef of def.npcs || []) {
-      const npc = new NPC(npcDef, this.navGrid);
-      this.npcs.push(npc);
-      this.group.add(npc.group);
-    }
-    const studentDefs = def.students || [];
-    for (let i = 0; i < studentDefs.length; i++) {
-      const student = new AmbientStudent(studentDefs[i], `${def.id}-${i}`);
-      this.students.push(student);
-      this.group.add(student.group);
-    }
-    this.buildJanitorProps();
-  }
+    this.stairsGroup = new THREE.Group();
+    this.group.add(this.stairsGroup);
 
-  buildJanitorProps() {
-    for (const student of this.students) {
-      if (student.role !== 'janitor') continue;
-      this.addWetFloor(student.x - 0.5, student.z + 0.6);
-      this.addWetFloor(student.x + 0.9, student.z + 0.3);
-      const cart = new THREE.Group();
-      cart.position.set(student.x + 1.25, 0, student.z - 0.55);
-      box(cart, 0, 0.45, 0, 1.2, 0.6, 0.8, '#4f6b7a');
-      box(cart, 0, 0.78, 0, 1.16, 0.08, 0.76, '#dfe7ea', { castShadow: false });
-      box(cart, -0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
-      box(cart, 0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
-      this.group.add(cart);
-      const rect = {
-        x: cart.position.x,
-        z: cart.position.z,
-        w: 1.2,
-        d: 0.8,
-        top: 0.9,
+    for (let i = 0; i < this.floors.length; i++) {
+      const floor = this.floors[i];
+      const layout = this.building.floors[i];
+      const group = new THREE.Group();
+      group.position.y = floor.y;
+      this.group.add(group);
+      this.floorGroups.push(group);
+      const colliders = [...layout.colliders];
+      const tallCover = [...layout.tallCover];
+      const lowCover = [...layout.lowCover];
+      this.floorData.push({
+        index: i,
+        y: floor.y,
+        def: floor,
+        floor: floor.floor,
+        group,
+        colliders,
+        tallCover,
+        lowCover,
+        proneColliders: colliders.filter((c) => !c.crawlUnder),
+        climbables: colliders.filter((c) => c.climbable),
+        navGrid: null,
+        lockers: [],
+        wetFloors: [],
+        stickyNotes: [],
+        npcs: [],
+        students: [],
+        items: [],
+        exitVisuals: null,
+        door: null,
+        doorCollider: null,
+        doorColliderActive: false,
+        wallOccluders: [],
+      });
+    }
+
+    if (this.elevatorDef) {
+      const e = this.elevatorDef;
+      const stops = new Set(this.elevatorState?.stops || this.floorData.map((f) => f.index));
+      for (const fd of this.floorData) {
+        if (!stops.has(fd.index)) continue;
+        const addSolid = (rect) => {
+          const c = {
+            ...rect,
+            base: fd.y,
+            top: fd.y + (rect.top ?? 2.7),
+            floor: fd.index,
+            climbable: false,
+            crawlUnder: false,
+          };
+          fd.colliders.push(c);
+          fd.tallCover.push(c);
+          fd.proneColliders.push(c);
+        };
+        addSolid({ x: e.x, z: e.z - e.d / 2, w: e.w + 0.3, d: 0.25, top: 2.7 });
+        addSolid({ x: e.x - e.w / 2, z: e.z, w: 0.25, d: e.d, top: 2.7 });
+        addSolid({ x: e.x + e.w / 2, z: e.z, w: 0.25, d: e.d, top: 2.7 });
+      }
+    }
+
+    for (const fd of this.floorData) {
+      fd.navGrid = gridFromColliders(fd.def, fd.colliders);
+    }
+
+    if (def.door) {
+      const doorFloorIdx = floorRefToIndex(def, def.door.floor ?? 0);
+      const fd = this.floorData[Math.max(0, Math.min(this.floorData.length - 1, doorFloorIdx))];
+      const rot = def.door.rot ?? 0;
+      const swapped = ((rot % 180) + 180) % 180 !== 0;
+      const width = def.door.width ?? 2.2;
+      const doorCollider = {
+        x: def.door.x,
+        z: def.door.z,
+        w: swapped ? 0.5 : width,
+        d: swapped ? width : 0.5,
+        base: fd.y,
+        top: fd.y + WALL_TOP,
+        floor: fd.index,
         climbable: false,
         crawlUnder: false,
       };
-      this.colliders.push(rect);
-      this.lowCover.push(rect);
-      this.proneColliders.push(rect);
+      fd.colliders.push(doorCollider);
+      fd.tallCover.push(doorCollider);
+      fd.proneColliders.push(doorCollider);
+      fd.doorCollider = doorCollider;
+      fd.doorColliderActive = true;
     }
-  }
 
-  addWetFloor(x, z) {
-    const geo = new THREE.CircleGeometry(0.72, 18);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshLambertMaterial({
-      color: '#79c7e8',
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.025, z);
-    mesh.renderOrder = 1;
-    this.group.add(mesh);
-    this.wetFloors.push({ x, z, radius: 0.72, mesh });
-  }
+    const exitFloor = def.exit ? floorRefToIndex(def, def.exit.floor ?? 0) : -1;
+    const doorFloor = def.door ? floorRefToIndex(def, def.door.floor ?? 0) : -1;
+    const keycardFloor = def.keycard ? floorRefToIndex(def, def.keycard.floor ?? 0) : -1;
 
-  wetFloorAt(x, z) {
-    for (const wet of this.wetFloors) {
-      if (Math.hypot(wet.x - x, wet.z - z) < wet.radius) return true;
+    for (const fd of this.floorData) {
+      const group = fd.group;
+      const entry = fd.def;
+      this.buildFloor(entry, group, fd.index);
+      this.buildWalls(entry, group, fd);
+      this.buildBlocks(entry, group, fd);
+      this.buildFloorProps(entry, group);
+      for (const sign of entry.signs || []) this.buildSign(sign, group);
+      if (entry.court) this.buildCourt(entry.court, group);
+      if (def.exit && exitFloor === fd.index) fd.exitVisuals = this.buildExit(def.exit, group);
+      if (def.door && doorFloor === fd.index) fd.door = buildDoor(group, def.door);
+      if (def.keycard && keycardFloor === fd.index) this.buildItem(def.keycard, 'keycard', group, fd);
+      for (const pickup of def.pickups || []) {
+        if (floorRefToIndex(def, pickup.floor ?? 0) === fd.index) {
+          this.buildItem(pickup, 'key', group, fd);
+        }
+      }
+      for (const npcDef of entry.npcs || []) {
+        const npc = new NPC(npcDef, fd.navGrid);
+        fd.npcs.push(npc);
+        group.add(npc.group);
+      }
+      const studentDefs = entry.students || [];
+      for (let si = 0; si < studentDefs.length; si++) {
+        const student = new AmbientStudent(studentDefs[si], `${def.id}-${fd.index}-${si}`);
+        fd.students.push(student);
+        group.add(student.group);
+      }
+      this.buildJanitorProps(fd);
+      fd.lockers = fd.colliders.filter(
+        (c) => c.climbable && (c.base !== undefined ? c.top - c.base : c.top) === 2.3
+      );
     }
-    return false;
+
+    if (this.building.stairs.length) this.buildStairs(this.building.stairs);
+    if (this.elevatorDef) this.buildElevator();
+    this.setActiveFloor(0);
   }
 
-  placeStickyNote(x, z) {
-    const group = new THREE.Group();
-    group.position.set(x, 0.025, z);
-    box(group, 0, 0.01, 0, 0.5, 0.02, 0.35, '#ffe066');
-    const label = makeLabelMesh('BACK IN 5', {
-      bg: '#ffe066',
-      fg: '#3a2d05',
-      width: 0.5,
-      height: 0.18,
-    });
-    label.rotation.x = -Math.PI / 2;
-    label.position.y = 0.03;
-    group.add(label);
-    this.group.add(group);
-    this.stickyNotes.push({ x, z, group, used: false });
+  setActiveFloor(index) {
+    if (!this.floorData.length) return;
+    const idx = Math.max(0, Math.min(this.floorData.length - 1, Math.trunc(index)));
+    if (this.activeFloorIndex === idx && this.active) return;
+    this.activeFloorIndex = idx;
+    for (let i = 0; i < this.floorGroups.length; i++) {
+      this.floorGroups[i].visible = i === idx;
+    }
+    const fd = this.floorData[idx];
+    this.active = fd;
+    this.colliders = fd.colliders;
+    this.tallCover = fd.tallCover;
+    this.lowCover = fd.lowCover;
+    this.proneColliders = fd.proneColliders;
+    this.climbables = fd.climbables;
+    this.navGrid = fd.navGrid;
+    this.lockers = fd.lockers;
+    this.wetFloors = fd.wetFloors;
+    this.stickyNotes = fd.stickyNotes;
+    this.npcs = fd.npcs;
+    this.students = fd.students;
+    this.items = fd.items;
+    this.exitVisuals = fd.exitVisuals;
+    this.door = fd.door;
+    this.doorCollider = fd.doorCollider;
+    this.doorColliderActive = fd.doorColliderActive;
+    this.wallOccluders = fd.wallOccluders;
+    this.refreshWorld();
   }
 
-  updateStickyNotes() {
-    for (const note of this.stickyNotes) {
-      if (note.used) continue;
-      for (const npc of this.npcs) {
-        if (!['patrol', 'scan', 'return'].includes(npc.state)) continue;
-        if (Math.hypot(npc.x - note.x, npc.z - note.z) > 0.85) continue;
-        npc.pauseFor(4);
-        npc.say('Back in 5...', 2.2);
-        note.used = true;
-        note.group.visible = false;
-        break;
+  refreshWorld() {
+    const colliders = [];
+    const proneColliders = [];
+    const climbables = [];
+    for (const fd of this.floorData) {
+      for (const c of fd.colliders) {
+        if (c.disabled) continue;
+        colliders.push(c);
+        if (c.climbable) climbables.push(c);
+      }
+      for (const c of fd.proneColliders) {
+        if (!c.disabled) proneColliders.push(c);
       }
     }
+    if (!this.world) this.world = {};
+    this.world.colliders = colliders;
+    this.world.proneColliders = proneColliders;
+    this.world.climbables = climbables;
+    this.world.slabs = this.building.slabs;
+    this.world.stairs = this.building.stairs;
+    this.world.def = this.def;
   }
 
-  getWorld() {
-    return {
-      colliders: this.colliders,
-      proneColliders: this.proneColliders,
-      climbables: this.climbables,
-    };
+  buildFloorProps(entry, parent) {
+    const root = new THREE.Group();
+    parent.add(root);
+    this.propRoot = root;
+    for (const prop of entry.props || []) this.buildProp(prop, root);
+    this.mergeStaticProps(root, parent);
+    this.propRoot = null;
   }
 
-  buildFloor() {
-    const f = this.def.floor;
+  buildFloor(entry, parent, floorIndex) {
+    const f = entry.floor;
     const mood = this.def.mood;
+    const holes = this.building.slabs[floorIndex]?.holes || [];
     const tex = makeCheckerTexture(mood.floorA, mood.floorB);
-    tex.repeat.set(f.w / 2, f.d / 2);
-    const geo = new THREE.PlaneGeometry(f.w, f.d);
-    geo.rotateX(-Math.PI / 2);
-    const floor = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    let floor;
+    if (holes.length) {
+      const minX = f.x - f.w / 2;
+      const maxX = f.x + f.w / 2;
+      const minZ = f.z - f.d / 2;
+      const maxZ = f.z + f.d / 2;
+      const shape = new THREE.Shape();
+      shape.moveTo(minX, -maxZ);
+      shape.lineTo(maxX, -maxZ);
+      shape.lineTo(maxX, -minZ);
+      shape.lineTo(minX, -minZ);
+      shape.closePath();
+      for (const h of holes) {
+        const hx1 = Math.max(minX, h.x - h.w / 2);
+        const hx2 = Math.min(maxX, h.x + h.w / 2);
+        const hz1 = Math.max(minZ, h.z - h.d / 2);
+        const hz2 = Math.min(maxZ, h.z + h.d / 2);
+        if (hx2 <= hx1 || hz2 <= hz1) continue;
+        const hole = new THREE.Path();
+        hole.moveTo(hx1, -hz1);
+        hole.lineTo(hx2, -hz1);
+        hole.lineTo(hx2, -hz2);
+        hole.lineTo(hx1, -hz2);
+        hole.closePath();
+        shape.holes.push(hole);
+      }
+      const geo = new THREE.ShapeGeometry(shape);
+      geo.rotateX(-Math.PI / 2);
+      tex.repeat.set(0.5, 0.5);
+      floor = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    } else {
+      tex.repeat.set(f.w / 2, f.d / 2);
+      const geo = new THREE.PlaneGeometry(f.w, f.d);
+      geo.rotateX(-Math.PI / 2);
+      floor = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    }
     floor.position.set(f.x, 0, f.z);
     floor.receiveShadow = true;
-    this.group.add(floor);
+    parent.add(floor);
 
-    const groundGeo = new THREE.PlaneGeometry(180, 180);
-    groundGeo.rotateX(-Math.PI / 2);
-    const ground = new THREE.Mesh(
-      groundGeo,
-      new THREE.MeshLambertMaterial({ color: mood.ground || '#7d9a63' })
-    );
-    ground.position.set(f.x, -0.04, f.z);
-    ground.receiveShadow = true;
-    this.group.add(ground);
+    if (floorIndex === 0) {
+      const groundGeo = new THREE.PlaneGeometry(180, 180);
+      groundGeo.rotateX(-Math.PI / 2);
+      const ground = new THREE.Mesh(
+        groundGeo,
+        new THREE.MeshLambertMaterial({ color: mood.ground || '#7d9a63' })
+      );
+      ground.position.set(f.x, -0.04, f.z);
+      ground.receiveShadow = true;
+      parent.add(ground);
+    }
   }
 
-  addWallOccluder(rect, entries) {
+  addWallOccluder(rect, entries, occluders = this.wallOccluders) {
     const materials = [];
     for (const { mesh, color, castShadow = true, receiveShadow = true } of entries) {
       const material = new THREE.MeshLambertMaterial({
@@ -534,14 +635,14 @@ export class Level {
       mesh.receiveShadow = receiveShadow;
       materials.push(material);
     }
-    this.wallOccluders.push({ rect, materials, opacity: 1, target: 1 });
+    occluders.push({ rect, materials, opacity: 1, target: 1 });
   }
 
-  buildWalls() {
+  buildWalls(entry, parent, fd) {
     const mood = this.def.mood;
-    for (const w of this.def.walls) {
-      const body = box(this.group, w.x, WALL_H / 2, w.z, w.w, WALL_H, w.d, mood.wall);
-      const trim = box(this.group, w.x, WALL_H - 0.08, w.z, w.w + 0.08, 0.16, w.d + 0.08, mood.trim, {
+    for (const w of entry.walls || []) {
+      const body = box(parent, w.x, WALL_H / 2, w.z, w.w, WALL_H, w.d, mood.wall);
+      const trim = box(parent, w.x, WALL_H - 0.08, w.z, w.w + 0.08, 0.16, w.d + 0.08, mood.trim, {
         castShadow: false,
       });
       this.addWallOccluder(
@@ -549,23 +650,24 @@ export class Level {
         [
           { mesh: body, color: mood.wall },
           { mesh: trim, color: mood.trim, castShadow: false },
-        ]
+        ],
+        fd.wallOccluders
       );
     }
   }
 
-  buildBlocks() {
+  buildBlocks(entry, parent, fd) {
     const mood = this.def.mood;
-    for (const b of this.def.blocks || []) {
-      const body = box(this.group, b.x, WALL_H / 2, b.z, b.w, WALL_H, b.d, mood.wall);
-      const trim = box(this.group, b.x, WALL_H - 0.08, b.z, b.w + 0.08, 0.16, b.d + 0.08, mood.trim, {
+    for (const b of entry.blocks || []) {
+      const body = box(parent, b.x, WALL_H / 2, b.z, b.w, WALL_H, b.d, mood.wall);
+      const trim = box(parent, b.x, WALL_H - 0.08, b.z, b.w + 0.08, 0.16, b.d + 0.08, mood.trim, {
         castShadow: false,
       });
       const roofColor = b.roof || '#8fa0b0';
-      const roof = box(this.group, b.x, WALL_H + 0.02, b.z, b.w - 1.2, 0.06, b.d - 1.2, roofColor, {
+      const roof = box(parent, b.x, WALL_H + 0.02, b.z, b.w - 1.2, 0.06, b.d - 1.2, roofColor, {
         castShadow: false,
       });
-      const roofStripe = box(this.group, b.x, WALL_H + 0.05, b.z, b.w - 2.4, 0.06, 0.3, '#6f8092', {
+      const roofStripe = box(parent, b.x, WALL_H + 0.05, b.z, b.w - 2.4, 0.06, 0.3, '#6f8092', {
         castShadow: false,
       });
       this.addWallOccluder(
@@ -575,7 +677,8 @@ export class Level {
           { mesh: trim, color: mood.trim, castShadow: false },
           { mesh: roof, color: roofColor, castShadow: false },
           { mesh: roofStripe, color: '#6f8092', castShadow: false },
-        ]
+        ],
+        fd.wallOccluders
       );
     }
   }
@@ -595,17 +698,232 @@ export class Level {
   }
 
   resetCutaway() {
-    for (const occ of this.wallOccluders) {
-      occ.opacity = 1;
-      occ.target = 1;
-      for (const material of occ.materials) {
-        material.opacity = 1;
-        material.depthWrite = true;
+    for (const fd of this.floorData) {
+      for (const occ of fd.wallOccluders || []) {
+        occ.opacity = 1;
+        occ.target = 1;
+        for (const material of occ.materials) {
+          material.opacity = 1;
+          material.depthWrite = true;
+        }
       }
     }
   }
 
-  buildCourt(court) {
+  buildStairs(stairs) {
+    const mood = this.def.mood;
+    const wood = mood.trim || '#b08a5c';
+    const woodDark = '#8a6a48';
+    for (const stair of stairs) {
+      const steps = Math.max(6, Math.round(Math.abs(stair.toY - stair.fromY) / 0.3));
+      const axis = stair.axis === 'x' ? 'x' : 'z';
+      const length = axis === 'x' ? stair.w : stair.d;
+      const width = axis === 'x' ? stair.d : stair.w;
+      const stepLen = length / steps;
+      const rise = (stair.toY - stair.fromY) / steps;
+      for (let i = 0; i < steps; i++) {
+        const frac = (i + 0.5) / steps;
+        const t = (stair.dir ?? 1) > 0 ? frac : 1 - frac;
+        const center = axis === 'x' ? stair.x - stair.w / 2 + t * stair.w : stair.z - stair.d / 2 + t * stair.d;
+        const topY = Math.min(stair.fromY, stair.toY) + (i + 1) * rise;
+        const y = (stair.fromY < stair.toY ? stair.fromY : stair.toY) + (i + 0.5) * rise;
+        const color = i % 2 ? wood : woodDark;
+        if (axis === 'x') {
+          box(this.stairsGroup, center, y, stair.z, stepLen + 0.04, Math.abs(rise) + 0.08, width, color);
+        } else {
+          box(this.stairsGroup, stair.x, y, center, width, Math.abs(rise) + 0.08, stepLen + 0.04, color);
+        }
+        // Keep the visual step slightly under its ramp height so the player's feet stay on top.
+        void topY;
+      }
+    }
+  }
+
+  buildElevator() {
+    const e = this.elevatorDef;
+    const mood = this.def.mood;
+    const metal = '#8fa2b6';
+    const dark = '#3b4a5c';
+    const topY = Math.max(...this.floors.map((f) => f.y)) + 3.0;
+    const shaftGroup = new THREE.Group();
+    this.group.add(shaftGroup);
+    // Shaft back and side walls (visual; collision is added per floor above).
+    box(shaftGroup, e.x, topY / 2, e.z - e.d / 2 - 0.12, e.w + 0.3, topY, 0.24, metal);
+    box(shaftGroup, e.x - e.w / 2 - 0.12, topY / 2, e.z, 0.24, topY, e.d, metal);
+    box(shaftGroup, e.x + e.w / 2 + 0.12, topY / 2, e.z, 0.24, topY, e.d, metal);
+
+    const car = new THREE.Group();
+    car.position.set(e.x, 0, e.z);
+    box(car, 0, -0.06, 0, e.w - 0.35, 0.12, e.d - 0.35, dark);
+    box(car, 0, 1.15, -e.d / 2 + 0.2, e.w - 0.35, 2.3, 0.12, metal);
+    box(car, -e.w / 2 + 0.2, 1.15, 0, 0.12, 2.3, e.d - 0.35, metal);
+    box(car, e.w / 2 - 0.2, 1.15, 0, 0.12, 2.3, e.d - 0.35, metal);
+    box(car, 0, 0.15, 0, e.w - 0.6, 0.05, e.d - 0.6, '#c9d3df', { castShadow: false });
+    this.group.add(car);
+    this.elevatorCar = car;
+
+    const doorW = Math.min(e.w - 0.5, 1.5);
+    const doorZ = e.z + e.d / 2 + 0.1;
+    for (const fd of this.floorData) {
+      if (!(this.elevatorState?.stops || []).includes(fd.index)) continue;
+      const group = fd.group;
+      const frameColor = '#2b3544';
+      const postW = 0.16;
+      box(group, e.x - doorW / 2 - postW / 2, 1.35, doorZ - 0.04, postW, 2.7, 0.18, frameColor);
+      box(group, e.x + doorW / 2 + postW / 2, 1.35, doorZ - 0.04, postW, 2.7, 0.18, frameColor);
+      box(group, e.x, 2.66, doorZ - 0.04, doorW + postW * 2, 0.2, 0.18, frameColor);
+      box(group, e.x, 2.83, doorZ, doorW + 0.4, 0.14, 0.26, '#1f8a4c', { castShadow: false });
+      const left = box(group, e.x - doorW / 4, 1.32, doorZ + 0.04, doorW / 2 - 0.03, 2.5, 0.1, metal);
+      const right = box(group, e.x + doorW / 4, 1.32, doorZ + 0.04, doorW / 2 - 0.03, 2.5, 0.1, metal);
+      box(group, e.x, 1.3, doorZ + 0.14, doorW - 0.2, 0.06, 0.04, dark, { castShadow: false });
+      box(group, e.x + doorW / 2 + 0.35, 1.25, doorZ + 0.08, 0.22, 0.34, 0.06, '#ffd166', {
+        castShadow: false,
+      });
+      this.elevatorDoors.push({
+        floorIndex: fd.index,
+        left,
+        right,
+        width: doorW,
+        baseLeft: left.position.x,
+        baseRight: right.position.x,
+      });
+    }
+  }
+
+  updateElevator(dt) {
+    if (!this.elevatorDef || !this.elevatorState) return;
+    this.elevatorState = stepElevator(this.elevatorState, dt, this.def, this.floors);
+    const st = this.elevatorState;
+    if (this.elevatorCar) this.elevatorCar.position.y = st.y;
+    for (const d of this.elevatorDoors) {
+      const open = d.floorIndex === st.floorIndex ? st.doorOpen : 0;
+      const slide = (d.width / 2) * open;
+      d.left.position.x = d.baseLeft - slide;
+      d.right.position.x = d.baseRight + slide;
+    }
+  }
+
+  requestElevator(atFloorIndex, inside = false) {
+    if (!this.elevatorState) return null;
+    this.elevatorState = requestElevatorState(this.elevatorState, this.def, this.floors, {
+      atFloorIndex,
+      inside,
+    });
+    return this.elevatorState;
+  }
+
+  getElevatorInfo() {
+    if (!this.elevatorDef || !this.elevatorState) return null;
+    return {
+      x: this.elevatorDef.x,
+      z: this.elevatorDef.z,
+      w: this.elevatorDef.w,
+      d: this.elevatorDef.d,
+      state: this.elevatorState,
+      next: elevatorNextStop(this.elevatorState, this.floors),
+    };
+  }
+
+  applyRangeMult(mult) {
+    if (!mult || mult === 1) return;
+    for (const fd of this.floorData) {
+      for (const npc of fd.npcs) {
+        npc.range *= mult;
+        if (npc.cone) npc.cone.range = npc.range;
+      }
+    }
+  }
+
+  buildJanitorProps(fd) {
+    for (const student of fd.students) {
+      if (student.role !== 'janitor') continue;
+      this.addWetFloor(student.x - 0.5, student.z + 0.6, fd);
+      this.addWetFloor(student.x + 0.9, student.z + 0.3, fd);
+      const cart = new THREE.Group();
+      cart.position.set(student.x + 1.25, 0, student.z - 0.55);
+      box(cart, 0, 0.45, 0, 1.2, 0.6, 0.8, '#4f6b7a');
+      box(cart, 0, 0.78, 0, 1.16, 0.08, 0.76, '#dfe7ea', { castShadow: false });
+      box(cart, -0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
+      box(cart, 0.45, 0.16, 0.35, 0.18, 0.18, 0.18, '#23282b');
+      fd.group.add(cart);
+      const rect = {
+        x: cart.position.x,
+        z: cart.position.z,
+        w: 1.2,
+        d: 0.8,
+        base: fd.y,
+        top: fd.y + 0.9,
+        floor: fd.index,
+        climbable: false,
+        crawlUnder: false,
+      };
+      fd.colliders.push(rect);
+      fd.lowCover.push(rect);
+      fd.proneColliders.push(rect);
+    }
+  }
+
+  addWetFloor(x, z, fd) {
+    const geo = new THREE.CircleGeometry(0.72, 18);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshLambertMaterial({
+      color: '#79c7e8',
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, 0.025, z);
+    mesh.renderOrder = 1;
+    fd.group.add(mesh);
+    fd.wetFloors.push({ x, z, radius: 0.72, mesh });
+  }
+
+  wetFloorAt(x, z) {
+    for (const wet of this.wetFloors) {
+      if (Math.hypot(wet.x - x, wet.z - z) < wet.radius) return true;
+    }
+    return false;
+  }
+
+  placeStickyNote(x, z) {
+    const fd = this.active || this.floorData[0];
+    const group = new THREE.Group();
+    group.position.set(x, 0.025, z);
+    box(group, 0, 0.01, 0, 0.5, 0.02, 0.35, '#ffe066');
+    const label = makeLabelMesh('BACK IN 5', {
+      bg: '#ffe066',
+      fg: '#3a2d05',
+      width: 0.5,
+      height: 0.18,
+    });
+    label.rotation.x = -Math.PI / 2;
+    label.position.y = 0.03;
+    group.add(label);
+    fd.group.add(group);
+    fd.stickyNotes.push({ x, z, group, used: false });
+  }
+
+  updateStickyNotes() {
+    for (const note of this.stickyNotes) {
+      if (note.used) continue;
+      for (const npc of this.npcs) {
+        if (!['patrol', 'scan', 'return'].includes(npc.state)) continue;
+        if (Math.hypot(npc.x - note.x, npc.z - note.z) > 0.85) continue;
+        npc.pauseFor(4);
+        npc.say('Back in 5...', 2.2);
+        note.used = true;
+        note.group.visible = false;
+        break;
+      }
+    }
+  }
+
+  getWorld() {
+    return this.world;
+  }
+
+  buildCourt(court, parent = this.group) {
     const lineMat = new THREE.MeshLambertMaterial({ color: '#f2ecdd' });
     const paintMat = new THREE.MeshLambertMaterial({
       color: '#c96f3f',
@@ -619,7 +937,7 @@ export class Level {
     const near = court.z - court.d / 2;
     const far = court.z + court.d / 2;
     const line = (x, z, w, d) =>
-      box(this.group, x, y, z, w, 0.02, d, '#f2ecdd', {
+      box(parent, x, y, z, w, 0.02, d, '#f2ecdd', {
         material: lineMat,
         castShadow: false,
         receiveShadow: false,
@@ -634,23 +952,22 @@ export class Level {
     circleGeo.rotateX(-Math.PI / 2);
     const circle = new THREE.Mesh(circleGeo, lineMat);
     circle.position.set(court.x, y, court.z);
-    this.group.add(circle);
+    parent.add(circle);
 
-    box(this.group, left + 2.6, y, court.z, 5.0, 0.015, 4.6, '#c96f3f', {
+    box(parent, left + 2.6, y, court.z, 5.0, 0.015, 4.6, '#c96f3f', {
       material: paintMat,
       castShadow: false,
       receiveShadow: false,
     });
-    box(this.group, right - 2.6, y, court.z, 5.0, 0.015, 4.6, '#c96f3f', {
+    box(parent, right - 2.6, y, court.z, 5.0, 0.015, 4.6, '#c96f3f', {
       material: paintMat,
       castShadow: false,
       receiveShadow: false,
     });
   }
 
-  buildProp(prop) {
+  buildProp(prop, parent = this.propRoot || this.group) {
     const { type, x, z, rot = 0 } = prop;
-    const parent = this.propRoot || this.group;
     switch (type) {
       case 'desk':
         buildDesk(parent, x, z);
@@ -700,19 +1017,23 @@ export class Level {
     }
   }
 
-  mergeStaticProps() {
-    if (!this.propRoot) return;
-    this.propRoot.updateMatrixWorld(true);
+  mergeStaticProps(root = this.propRoot, target = this.group) {
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    target.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(target.matrixWorld).invert();
     const groups = new Map();
-    this.propRoot.traverse((obj) => {
+    root.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
       if (!groups.has(key)) groups.set(key, []);
       const geo = obj.geometry.clone();
       geo.applyMatrix4(obj.matrixWorld);
+      geo.applyMatrix4(inv);
       groups.get(key).push({ mesh: obj, geo, material: obj.material });
     });
-    this.propRoot.clear();
+    root.clear();
+    if (root.parent) root.parent.remove(root);
     for (const entries of groups.values()) {
       const merged = mergeGeometries(
         entries.map((e) => e.geo),
@@ -720,7 +1041,7 @@ export class Level {
       );
       if (!merged) {
         for (const e of entries) {
-          this.propRoot.add(e.mesh);
+          target.add(e.mesh);
           e.geo.dispose();
         }
         continue;
@@ -728,12 +1049,12 @@ export class Level {
       const mesh = new THREE.Mesh(merged, entries[0].material);
       mesh.castShadow = entries[0].mesh.castShadow;
       mesh.receiveShadow = entries[0].mesh.receiveShadow;
-      this.propRoot.add(mesh);
+      target.add(mesh);
       for (const e of entries) e.geo.dispose();
     }
   }
 
-  buildSign(sign) {
+  buildSign(sign, parent = this.group) {
     const mesh = makeLabelMesh(sign.text, {
       bg: sign.bg ?? '#1f2937',
       fg: sign.fg ?? '#ffffff',
@@ -742,10 +1063,10 @@ export class Level {
     });
     mesh.position.set(sign.x, sign.y, sign.z);
     mesh.rotation.y = sign.rotY ?? 0;
-    this.group.add(mesh);
+    parent.add(mesh);
   }
 
-  buildExit(exit) {
+  buildExit(exit, parent = this.group) {
     const g = new THREE.Group();
     g.position.set(exit.x, 0, exit.z);
 
@@ -776,11 +1097,11 @@ export class Level {
     halo.position.set(0, 1.1, 0);
     g.add(halo);
 
-    this.group.add(g);
-    this.exitVisuals = { padMat, glowMat, glow, halo };
+    parent.add(g);
+    return { padMat, glowMat, glow, halo };
   }
 
-  buildItem(itemDef, type) {
+  buildItem(itemDef, type, parent = this.group, fd = this.active || this.floorData[0]) {
     const y = itemDef.y ?? 1.15;
     const group = new THREE.Group();
     group.position.set(itemDef.x, y, itemDef.z);
@@ -812,11 +1133,11 @@ export class Level {
     halo.position.set(0, 0.05, 0);
     group.add(halo);
 
-    this.group.add(group);
+    parent.add(group);
     const item = {
       x: itemDef.x,
       z: itemDef.z,
-      y,
+      y: (fd?.y ?? 0) + y,
       type,
       group,
       spin,
@@ -824,14 +1145,16 @@ export class Level {
       baseY: y,
       phase: Math.random() * Math.PI * 2,
     };
-    this.items.push(item);
+    if (fd) fd.items.push(item);
+    else this.items.push(item);
     return item;
   }
 
   collectItem(item) {
     const idx = this.items.indexOf(item);
     if (idx === -1) return;
-    this.group.remove(item.group);
+    if (item.group?.parent) item.group.parent.remove(item.group);
+    else this.group.remove(item.group);
     this.items.splice(idx, 1);
   }
 
@@ -878,12 +1201,14 @@ export class Level {
   setDoorCollider(active) {
     if (!this.doorCollider || active === this.doorColliderActive) return;
     this.doorColliderActive = active;
+    if (this.active) this.active.doorColliderActive = active;
     const lists = [this.colliders, this.tallCover, this.proneColliders];
     for (const list of lists) {
       const i = list.indexOf(this.doorCollider);
       if (active && i < 0) list.push(this.doorCollider);
       else if (!active && i >= 0) list.splice(i, 1);
     }
+    this.refreshWorld();
   }
 
   updateDoor(dt, player) {
@@ -904,7 +1229,31 @@ export class Level {
 
   update(dt, ctx) {
     this.time += dt;
-    const fullCtx = { ...ctx, time: this.time };
+    this.updateElevator(dt);
+    const active = this.active || this.floorData[0];
+    const p = ctx.player;
+    const localPlayer = p
+      ? {
+          x: p.x,
+          z: p.z,
+          y: p.y - active.y,
+          sneaking: p.sneaking,
+          prone: p.prone,
+          seated: p.seated,
+          inLocker: p.inLocker,
+          speed: p.speed,
+          animSpeed: p.animSpeed,
+          moving: p.moving,
+        }
+      : null;
+    const fullCtx = {
+      ...ctx,
+      player: localPlayer,
+      time: this.time,
+      colliders: active.colliders,
+      tallCover: active.tallCover,
+      lowCover: active.lowCover,
+    };
     this.updateDoor(dt, ctx.player);
     for (const npc of this.npcs) npc.update(dt, fullCtx);
 

@@ -49,3 +49,33 @@ export function normalizeProgress(data) {
   const bestTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : null;
   return { unlocked, bestRank, bestTime };
 }
+
+export function normalizeSchoolProgress(data) {
+  const schools = {};
+  const raw = data?.schools;
+  if (raw && typeof raw === 'object') {
+    for (const [id, rec] of Object.entries(raw)) {
+      if (!rec || typeof rec !== 'object') continue;
+      const bestRank = RANK_ORDER.includes(rec.bestRank) ? rec.bestRank : null;
+      const rawTime = Number(rec.bestTime);
+      const bestTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : null;
+      const cleared = !!rec.cleared || !!bestRank || bestTime != null;
+      schools[id] = { cleared, bestRank, bestTime };
+    }
+  }
+  return { schools };
+}
+
+export function recordSchoolClear(progress, schoolId, { rank = null, time = null } = {}) {
+  const base = progress?.schools && typeof progress.schools === 'object' ? progress.schools : {};
+  const schools = { ...base };
+  if (!schoolId) return { schools };
+  const prev = schools[schoolId] || { cleared: false, bestRank: null, bestTime: null };
+  const next = { ...prev, cleared: true };
+  if (rank && isBetterRank(rank, prev.bestRank)) next.bestRank = rank;
+  if (Number.isFinite(time) && time > 0 && (prev.bestTime == null || time < prev.bestTime)) {
+    next.bestTime = time;
+  }
+  schools[schoolId] = next;
+  return { schools };
+}

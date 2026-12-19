@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { LEVELS } from './levels.js';
+import { LEVELS, EXTRA_ROOMS } from './levels.js';
+import { SCHOOLS, resolveSchoolRoom } from './schools.js';
 import { computeLayout } from './layout.js';
 import { gridFromColliders, cellBlocked, cellToWorld } from './navgrid.js';
 import { NpcBrain } from './npcBrain.js';
@@ -190,7 +191,19 @@ function solvable(def) {
   return false;
 }
 
-describe.each(LEVELS.map((def) => [def.name, def]))('solvability: %s', (name, def) => {
+const SOLVABLE_CASES = [
+  ...LEVELS.map((def) => [def.name, def]),
+  ...EXTRA_ROOMS.map((def) => [def.name, def]),
+  ...SCHOOLS.flatMap((school) =>
+    (school.mirror || []).map((roomId) => {
+      const index = school.rooms.findIndex((r) => r.id === roomId);
+      const entry = school.rooms[index];
+      return [`${school.short} / ${entry.name} (mirrored)`, resolveSchoolRoom(school, index)];
+    })
+  ),
+];
+
+describe.each(SOLVABLE_CASES)('solvability: %s', (name, def) => {
   it('is solvable with no rewards using sneak speed and cover', () => {
     const ticks = solvable(def);
     expect(ticks).toBeGreaterThan(0);

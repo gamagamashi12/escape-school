@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { makeCharacter, PALETTES } from '../engine/voxel.js';
 import { moveCircle } from '../engine/collision.js';
 import { circleHitsRect } from './layout.js';
+import { computeGaitPose, HIP_HEIGHT } from './gait.js';
+import { buildingSupportAt } from './vertical.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -74,6 +76,9 @@ export class Player {
     this.proneBlend = 0;
     this.speed = 0;
     this.speedMult = 1;
+    this.sneakMult = 1;
+    this.jumpMult = 1;
+    this.noiseMult = 1;
     this.velX = 0;
     this.velZ = 0;
     this.animSpeed = 0;
@@ -90,10 +95,30 @@ export class Player {
     this.landedThisFrame = false;
   }
 
+  setCharacter(character) {
+    const palette = character?.palette || PALETTES.student;
+    if (this.model) {
+      this.root.remove(this.model);
+      for (const part of this.tintParts) part.material.dispose();
+    }
+    this.model = makeCharacter(palette);
+    this.root.add(this.model);
+    if (this.marker) this.root.add(this.marker);
+    this.parts = this.model.userData.parts;
+    this.tintParts = [];
+    this.model.traverse((obj) => {
+      if (obj.isMesh && obj.material) {
+        obj.material = obj.material.clone();
+        this.tintParts.push({ material: obj.material, base: obj.material.color.clone() });
+      }
+    });
+    this.hiddenBlend = 0;
+  }
+
   spawn(spawnDef) {
     this.x = spawnDef.x;
     this.z = spawnDef.z;
-    this.y = 0;
+    this.y = spawnDef.y ?? 0;
     this.vy = 0;
     this.yaw = spawnDef.yaw;
     this.seated = !!spawnDef.seated;
@@ -122,22 +147,38 @@ export class Player {
     this.landedThisFrame = false;
     this.inLocker = false;
 
-    const { legL, legR, armL, armR } = this.parts;
-    this.root.position.set(this.x, 0, this.z);
+    const { legL, legR, kneeL, kneeR, footL, footR, armL, armR, elbowL, elbowR, head, torso, hips } =
+      this.parts;
+    this.root.position.set(this.x, this.y, this.z);
     this.root.rotation.y = this.yaw;
-    this.model.position.y = this.seated ? -0.36 : 0;
-    this.model.rotation.x = 0;
+    this.model.position.set(0, this.seated ? -0.36 : 0, 0);
+    this.model.rotation.set(0, 0, 0);
     this.model.scale.set(1, 1, 1);
+    hips.position.y = HIP_HEIGHT;
+    torso.rotation.set(0, 0, 0);
+    head.rotation.set(0, 0, 0);
     if (this.seated) {
       legL.rotation.x = -Math.PI / 2;
       legR.rotation.x = -Math.PI / 2;
+      kneeL.rotation.x = 0.95;
+      kneeR.rotation.x = 0.95;
+      footL.rotation.x = 0.62;
+      footR.rotation.x = 0.62;
       armL.rotation.x = -0.95;
       armR.rotation.x = -0.95;
+      elbowL.rotation.x = -0.35;
+      elbowR.rotation.x = -0.35;
     } else {
       legL.rotation.x = 0;
       legR.rotation.x = 0;
+      kneeL.rotation.x = 0;
+      kneeR.rotation.x = 0;
+      footL.rotation.x = 0;
+      footR.rotation.x = 0;
       armL.rotation.x = 0;
       armR.rotation.x = 0;
+      elbowL.rotation.x = 0;
+      elbowR.rotation.x = 0;
     }
     this.marker.position.y = 0.06;
   }
@@ -150,9 +191,11 @@ export class Player {
     return this.sneaking || this.prone;
   }
 
-  computeSupport(colliders) {
-    let support = 0;
+  computeSupport(world) {
+    const colliders = Array.isArray(world) ? world : world?.colliders || [];
+    let support = Array.isArray(world) ? 0 : buildingSupportAt(world, this.x, this.z, this.y);
     for (const r of colliders) {
+      if (r.disabled) continue;
       if (r.top === undefined || r.top > this.y + 0.25) continue;
       if (circleHitsRect(this.x, this.z, this.radius * 0.62, r)) {
         if (r.top > support) support = r.top;
@@ -165,6 +208,8 @@ export class Player {
     let best = null;
     let bestDist = Infinity;
     for (const r of world.climbables) {
+      if (r.disabled) continue;
+      if (r.base !== undefined && r.base > this.y + 1.0) continue;
       if (r.top <= this.y + 0.25 || r.top > this.y + 2.5) continue;
       const nx = clamp(this.x, r.x - r.w / 2, r.x + r.w / 2);
       const nz = clamp(this.z, r.z - r.d / 2, r.z + r.d / 2);
@@ -213,7 +258,7 @@ export class Player {
     const right = input.down('KeyD') || input.down('ArrowRight');
     const wantsMove = up || down || left || right;
 
-    this.supportY = this.computeSupport(world.colliders);
+    this.supportY = this.computeSupport(world);
     const wantsProne = input.pressedOnce('KeyC');
 
     if (this.seated) {
@@ -238,7 +283,7 @@ export class Player {
         if (target) {
           this.climb(target);
         } else if (this.y <= this.supportY + 0.02) {
-          this.vy = JUMP_SPEED;
+          this.vy = JUMP_SPEED * (this.jumpMult || 1);
         }
       }
     }
@@ -270,7 +315,13 @@ export class Player {
 
     const len = Math.hypot(mx, mz);
     const hasInput = len > 0;
-    const speed = this.prone ? 1.35 : this.sneaking ? 2.15 : this.disguiseWalk ? 2.7 : 4.3;
+    const speed = this.prone
+      ? 1.35
+      : this.sneaking
+        ? 2.15 * (this.sneakMult || 1)
+        : this.disguiseWalk
+          ? 2.7
+          : 4.3;
     this.animBaseSpeed = speed;
     const speedMult = this.speedMult || 1;
     let dirX = 0;
@@ -296,7 +347,11 @@ export class Player {
       const solids = this.prone ? world.proneColliders : world.colliders;
       const active = [];
       for (const c of solids) {
-        if (c.top !== undefined && c.top <= this.y + 0.12) continue;
+        if (c.disabled) continue;
+        const base = c.base ?? 0;
+        const top = c.top ?? 99;
+        if (top <= this.y + 0.12) continue;
+        if (base > this.y + 1.6) continue;
         active.push(c);
       }
       const res = moveCircle(this.x, this.z, this.velX * dt, this.velZ * dt, this.radius, active);
@@ -322,8 +377,8 @@ export class Player {
     if (this.moving && this.stepIndex !== this.prevStepIndex) this.stepped = true;
     this.prevStepIndex = this.stepIndex;
 
-    // vertical movement: gravity, jumping, landing on furniture tops
-    const support = this.computeSupport(world.colliders);
+    // vertical movement: gravity, jumping, landing on furniture tops and floors
+    const support = this.computeSupport(world);
     const wasAirborne = this.airBlend > 0.4;
     this.supportY = support;
     if (this.y > support + 0.001 || this.vy > 0) {
@@ -365,64 +420,60 @@ export class Player {
       part.material.color.copy(part.base).multiplyScalar(dark);
     }
 
-    const { legL, legR, armL, armR, head } = this.parts;
+    const {
+      legL,
+      legR,
+      kneeL,
+      kneeR,
+      footL,
+      footR,
+      armL,
+      armR,
+      elbowL,
+      elbowR,
+      head,
+      torso,
+      hips,
+    } = this.parts;
     const moveBlend = clamp(this.animSpeed / Math.max(0.2, this.animBaseSpeed), 0, 1);
     const idle = 1 - moveBlend;
-    const swing = !this.seated && !this.prone ? Math.sin(this.walkPhase) * moveBlend : 0;
-    const crawlSwing = this.prone ? Math.sin(this.walkPhase) * moveBlend : 0;
-    const legAmp = this.sneaking ? 0.52 : 0.82;
-    const armAmp = this.sneaking ? 0.38 : 0.6;
+    const pose = computeGaitPose({
+      phase: this.walkPhase,
+      speedNorm: moveBlend,
+      crouch: this.crouchBlend,
+      prone: this.proneBlend,
+      seated: this.seatBlend,
+      air: this.airBlend,
+      landSquash: this.landSquash,
+      reduceMotion: this.reduceMotion,
+      idleClock: this.idleClock,
+    });
 
-    let legLx = swing * legAmp;
-    let legRx = -swing * legAmp;
-    let armLx = -swing * armAmp;
-    let armRx = swing * armAmp;
-    armLx += idle * (-0.06 + Math.sin(this.idleClock * 1.7 + 0.4) * 0.05);
-    armRx += idle * (-0.06 - Math.sin(this.idleClock * 1.7 + 0.7) * 0.05);
-    head.rotation.y = idle * Math.sin(this.idleClock * 0.8) * 0.12;
-    head.rotation.z = idle * Math.sin(this.idleClock * 0.6) * 0.025;
-
-    if (this.airBlend > 0.001) {
-      const a = this.airBlend;
-      legLx = lerp(legLx, -0.6, a);
-      legRx = lerp(legRx, 0.48, a);
-      armLx = lerp(armLx, -1.25 - swing * 0.15, a);
-      armRx = lerp(armRx, -1.25 + swing * 0.15, a);
-    }
-    if (this.seatBlend > 0.001) {
-      const s = this.seatBlend;
-      legLx = lerp(legLx, -Math.PI / 2, s);
-      legRx = lerp(legRx, -Math.PI / 2, s);
-      armLx = lerp(armLx, -0.95, s);
-      armRx = lerp(armRx, -0.95, s);
-    }
-    if (this.proneBlend > 0.001) {
-      const p = this.proneBlend;
-      legLx = lerp(legLx, -0.25 + crawlSwing * 0.35, p);
-      legRx = lerp(legRx, -0.25 - crawlSwing * 0.35, p);
-      armLx = lerp(armLx, -2.3 + crawlSwing * 0.45, p);
-      armRx = lerp(armRx, -2.3 - crawlSwing * 0.45, p);
-    }
-
-    legL.rotation.x = legLx;
-    legR.rotation.x = legRx;
-    armL.rotation.x = armLx;
-    armR.rotation.x = armRx;
+    legL.rotation.x = pose.hipL;
+    legR.rotation.x = pose.hipR;
+    kneeL.rotation.x = pose.kneeL;
+    kneeR.rotation.x = pose.kneeR;
+    footL.rotation.x = pose.footL;
+    footR.rotation.x = pose.footR;
+    armL.rotation.x = pose.armL;
+    armR.rotation.x = pose.armR;
+    elbowL.rotation.x = pose.elbowL;
+    elbowR.rotation.x = pose.elbowR;
     armL.rotation.z = -0.06;
     armR.rotation.z = 0.06;
-    head.rotation.x = this.crouchBlend * 0.16 + this.proneBlend * 0.28;
+    head.rotation.x = pose.headPitch;
+    head.rotation.y = pose.headYaw;
+    head.rotation.z = idle * Math.sin(this.idleClock * 0.6) * 0.025;
+    hips.position.y = HIP_HEIGHT - pose.bodyDrop;
+    torso.rotation.x = pose.bodyPitch;
+    torso.rotation.y = pose.bodyTwist;
+    torso.rotation.z = this.turnLean * moveBlend;
 
-    const bob =
-      this.moving && !this.seated && !this.prone && !this.reduceMotion
-        ? Math.abs(Math.sin(this.walkPhase)) * 0.04
-        : 0;
-    const crouchScale = 1 - this.crouchBlend * 0.28;
-    const squash = 1 - this.landSquash * 0.07 + this.airBlend * 0.04;
-    this.model.position.y = -this.seatBlend * 0.36 + this.proneBlend * 0.24;
+    this.model.position.set(0, -this.seatBlend * 0.36 + this.proneBlend * 0.24, 0);
     this.model.rotation.x = this.proneBlend * (Math.PI / 2 - 0.12);
-    this.model.rotation.z = this.turnLean * moveBlend;
-    this.model.scale.set(1 + this.landSquash * 0.035, crouchScale * squash, 1 + this.landSquash * 0.035);
-    this.root.position.set(this.x, this.y + bob, this.z);
+    this.model.rotation.z = 0;
+    this.model.scale.set(1, 1, 1);
+    this.root.position.set(this.x, this.y + pose.bob, this.z);
     this.root.rotation.y = this.yaw;
     this.marker.position.y = 0.06;
   }

@@ -1,4 +1,7 @@
 import { REWARDS } from './rewards.js';
+import { formatTime } from './run.js';
+import { statChips } from './characters.js';
+import { drawMinimap } from './minimap.js';
 
 const esc = (s) =>
   String(s)
@@ -98,6 +101,71 @@ function drawRunnerHero(ctx, phase, facing) {
   ctx.restore();
 }
 
+function drawPlayerAvatar(canvas, player) {
+  const ctx = canvas?.getContext?.('2d');
+  if (!ctx || !player?.palette) return;
+  const p = player.palette;
+  const W = canvas.width;
+  const H = canvas.height;
+  const u = W / 32;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, W * 0.44, 0, Math.PI * 2);
+  ctx.fill();
+  const px = (x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x * u), Math.round(y * u), Math.round(w * u), Math.round(h * u));
+  };
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(W / 2, H - 4 * u, 8 * u, 2.4 * u, 0, 0, Math.PI * 2);
+  ctx.fill();
+  px(11, 21, 4, 7, p.bottom);
+  px(17, 21, 4, 7, p.bottom);
+  px(10, 27, 6, 3, p.shoes);
+  px(16, 27, 6, 3, p.shoes);
+  if (p.backpack) {
+    px(7, 12, 3.5, 9, p.backpack);
+    px(21.5, 12, 3.5, 9, p.backpack);
+  }
+  if (p.hood) {
+    px(8.5, 7.5, 15, 8, p.hood);
+    px(8, 13, 16, 4, p.hood);
+  }
+  px(10, 12, 12, 10, p.top);
+  px(8.5, 13, 3, 8, p.top);
+  px(20.5, 13, 3, 8, p.top);
+  px(8.5, 20, 3, 3, p.skin);
+  px(20.5, 20, 3, 3, p.skin);
+  if (p.longHair) {
+    px(8.8, 4, 2.4, 10, p.hair);
+    px(20.8, 4, 2.4, 10, p.hair);
+  }
+  px(11, 3, 10, 9, p.skin);
+  px(10, 1.5, 12, 3.5, p.hair);
+  px(10, 2, 2, 8, p.hair);
+  px(20, 2, 2, 5, p.hair);
+  if (p.hood) px(9.6, 1.2, 12.8, 2, p.hood);
+  px(13, 7, 1.6, 1.8, '#1d1d24');
+  px(17.4, 7, 1.6, 1.8, '#1d1d24');
+  if (p.glasses) {
+    const rim = '#20242c';
+    px(12.1, 6.2, 3.9, 0.8, rim);
+    px(16, 6.2, 3.9, 0.8, rim);
+    px(12.1, 8.6, 3.9, 0.8, rim);
+    px(16, 8.6, 3.9, 0.8, rim);
+    px(12.1, 6.2, 0.8, 3.2, rim);
+    px(19.1, 6.2, 0.8, 3.2, rim);
+    px(15.7, 7, 0.6, 0.8, rim);
+  }
+  if (p.headband) px(9.8, 3.8, 12.4, 1.8, p.headband);
+  if (p.cap) {
+    px(10, 1, 12, 2.6, p.cap);
+    px(14, 3.4, 8, 1.2, p.cap);
+  }
+}
+
 export class HUD {
   constructor({ onAction }) {
     this.onAction = onAction;
@@ -147,6 +215,7 @@ export class HUD {
     this.hudEl.innerHTML = `
       <div class="hud-top-left">
         <div class="hud-level" data-el="level"></div>
+        <div class="hud-player" data-el="playerChip"></div>
         <div class="hud-objective" data-el="objective"></div>
         <div class="hud-hint" data-el="hint"></div>
         <div class="hud-rewards" data-el="rewards" style="display:none"></div>
@@ -156,7 +225,6 @@ export class HUD {
         <div class="hud-detection-bar"><div class="hud-detection-fill" data-el="detFill"></div></div>
       </div>
       <div class="hud-top-right">
-        <button class="hud-view-btn" data-action="toggle-view" data-el="viewBtn">Top View (V)</button>
         <div class="hud-chip paper" data-el="paper" style="display:none"><span class="swatch paperball"></span><span data-el="paperText">PAPER ×2 (Q)</span></div>
         <div class="hud-chip phone" data-el="phone" style="display:none"><span class="swatch phone"></span><span data-el="phoneText">PHONE (G)</span></div>
         <div class="hud-chip fire" data-el="fire" style="display:none"><span data-el="fireText">FIRE DRILL (F)</span></div>
@@ -167,11 +235,20 @@ export class HUD {
         <div class="hud-chip state hidden" data-el="hiddenChip" style="display:none">HIDDEN</div>
       </div>
       <div class="hud-indicators" data-el="indicators"></div>
+      <div class="hud-minimap-wrap">
+        <div class="hud-minimap-top">
+          <span class="hud-map-room" data-el="mapRoom"></span>
+          <span class="hud-map-floor" data-el="mapFloor" style="display:none"></span>
+          <span class="hud-map-step" data-el="mapStep"></span>
+        </div>
+        <canvas class="hud-minimap-canvas" data-el="mapCanvas" width="224" height="224"></canvas>
+        <div class="hud-minimap-next" data-el="mapNext"></div>
+      </div>
       <div class="hud-toast" data-el="toast"></div>
       <div class="hud-lock-hint" data-el="lockHint">Click the game to look around</div>
       <div class="hud-prompt" data-el="prompt"></div>
       <div class="hud-controls">
-        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>V</kbd> view · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span><span data-el="phoneControl" style="display:none"> · <kbd>G</kbd> phone</span><span data-el="fireControl" style="display:none"> · <kbd>F</kbd> drill</span><span data-el="noteControl" style="display:none"> · <kbd>T</kbd> note</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
+        <kbd>WASD</kbd> move · <kbd>SHIFT</kbd> sneak · <kbd>C</kbd> crawl · <kbd>SPACE</kbd> climb · <kbd>E</kbd> interact<span data-el="paperControl" style="display:none"> · <kbd>Q</kbd> paper</span><span data-el="phoneControl" style="display:none"> · <kbd>G</kbd> phone</span><span data-el="fireControl" style="display:none"> · <kbd>F</kbd> drill</span><span data-el="noteControl" style="display:none"> · <kbd>T</kbd> note</span> · <kbd>R</kbd> restart · <kbd>ESC</kbd> pause
       </div>
     `;
     this.hudEl.querySelectorAll('[data-el]').forEach((el) => {
@@ -179,8 +256,24 @@ export class HUD {
     });
   }
 
-  showHud(def) {
+  showHud(def, meta = {}) {
     this.els.level.textContent = def.label;
+    if (this.els.playerChip) {
+      this.els.playerChip.textContent = meta.character
+        ? `${meta.character.name} · ${meta.character.year} · ${meta.character.goodAt}`
+        : '';
+    }
+    if (this.els.mapRoom) this.els.mapRoom.textContent = def.name;
+    if (this.els.mapStep) {
+      this.els.mapStep.textContent = def.roomCount ? `${def.roomIndex + 1}/${def.roomCount}` : '';
+    }
+    if (this.els.mapFloor) {
+      this.els.mapFloor.style.display = 'none';
+      this.els.mapFloor.textContent = '';
+    }
+    if (this.els.mapNext) {
+      this.els.mapNext.textContent = def.connect?.to ? `NEXT: ${def.connect.to.short}` : 'FINAL EXIT';
+    }
     this.els.objective.textContent = def.objective;
     this.els.hint.textContent = def.hint;
     this.els.detection.classList.remove('show');
@@ -198,6 +291,38 @@ export class HUD {
 
   setIntro(active) {
     this.hudEl.classList.toggle('hud-intro', !!active);
+  }
+
+  setFloor({ floorIndex = 0, floorCount = 1, label = '' } = {}) {
+    const el = this.els.mapFloor;
+    if (!el) return;
+    if (floorCount > 1) {
+      el.style.display = 'inline-flex';
+      el.textContent = `F${floorIndex + 1}/${floorCount}`;
+      el.title = label || `Floor ${floorIndex + 1}`;
+    } else {
+      el.style.display = 'none';
+      el.textContent = '';
+    }
+  }
+
+  redrawMinimap(scene, state) {
+    const canvas = this.els.mapCanvas;
+    if (!canvas || !scene) return;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.round(rect.width) || 224;
+    const cssH = Math.round(rect.height) || 224;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(cssW * dpr);
+    const h = Math.round(cssH * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawMinimap(ctx, scene, state, cssW, cssH);
   }
 
   updateIndicators(items = []) {
@@ -227,11 +352,6 @@ export class HUD {
     for (const [id, div] of this.indicatorPool) {
       if (!seen.has(id)) div.style.display = 'none';
     }
-  }
-
-  setViewMode(viewMode) {
-    if (!this.els.viewBtn) return;
-    this.els.viewBtn.textContent = viewMode === 'top' ? '3D View (V)' : 'Top View (V)';
   }
 
   setRewards(list) {
@@ -340,15 +460,19 @@ export class HUD {
     this.screenEl.innerHTML = '';
   }
 
-  showMenu(levels, progress) {
-    const cards = levels
-      .map((lv, i) => {
-        const unlocked = i < progress.unlocked;
+  showMenu(schools, progress) {
+    const cards = schools
+      .map((school) => {
+        const record = progress?.schools?.[school.id];
+        const badge = record?.cleared
+          ? `<span class="lv-best">BEST ${esc(record.bestRank || '—')}${record.bestTime ? ` · ${esc(formatTime(record.bestTime))}` : ''}</span>`
+          : `<span class="lv-best">${school.rooms.length} CONNECTED ROOMS</span>`;
         return `
-          <button class="level-card" data-action="start" data-level="${i}" ${unlocked ? '' : 'disabled'}>
-            <span class="lv-num">Level ${String(i + 1).padStart(2, '0')}</span>
-            <span class="lv-name">${esc(lv.name)}</span>
-            ${unlocked ? '' : '<span class="lv-lock">Locked</span>'}
+          <button class="level-card school-card" data-action="school" data-school="${esc(school.id)}" style="--school-accent:${esc(school.accent)}" title="${esc(school.blurb)}">
+            <span class="lv-num">${esc(school.kind)}</span>
+            <span class="lv-name">${esc(school.name)}</span>
+            <span class="school-chain">${school.rooms.map((r) => esc(r.name)).join(' → ')}</span>
+            ${badge}
           </button>`;
       })
       .join('');
@@ -358,12 +482,46 @@ export class HUD {
         <button class="menu-settings-btn" data-action="settings">Settings</button>
         <button class="menu-daily-btn" data-action="start-daily">Daily Run</button>
         <h1 class="menu-title">School<span>Escape</span></h1>
-        <div class="menu-levels">${cards}</div>
+        <div class="menu-levels school-grid">${cards}</div>
       </div>
       <div class="menu-runner student"><canvas width="64" height="64"></canvas></div>
       <div class="menu-runner teacher"><canvas width="64" height="64"></canvas></div>
     `);
     this.startRunner();
+  }
+
+  showPlayerSelect(school, players, { daily = false } = {}) {
+    const cards = players
+      .map((p) => {
+        const chips = statChips(p)
+          .map((c) => `<span class="stat-chip">${esc(c)}</span>`)
+          .join('');
+        return `
+          <button class="player-card" data-action="character" data-character="${esc(p.id)}" style="--player-accent:${esc(p.palette.top)}">
+            <canvas class="player-avatar" width="96" height="96" data-avatar="${esc(p.id)}"></canvas>
+            <span class="player-type">${esc(p.type)} · ${esc(p.year)}</span>
+            <span class="player-name">${esc(p.name)}</span>
+            <span class="player-good">Good at: ${esc(p.goodAt)}</span>
+            <span class="player-desc">${esc(p.goodAtDesc)}</span>
+            <span class="player-chips">${chips || '<span class="stat-chip">BALANCED</span>'}</span>
+          </button>`;
+      })
+      .join('');
+
+    this.openScreen(`
+      <div class="panel wide player-select-panel">
+        <div class="eyebrow">${daily ? 'DAILY RUN · ' : ''}${esc(school.name)} · ${esc(school.kind)}</div>
+        <h2 class="title">Choose Your Student</h2>
+        <div class="player-grid">${cards}</div>
+        <div class="btn-row">
+          <button class="btn" data-action="menu">Back</button>
+        </div>
+      </div>
+    `);
+    for (const p of players) {
+      const canvas = this.screenEl.querySelector(`canvas[data-avatar="${p.id}"]`);
+      if (canvas) drawPlayerAvatar(canvas, p);
+    }
   }
 
   startRunner() {
@@ -530,7 +688,7 @@ export class HUD {
       <div class="panel">
         <div class="eyebrow">${esc(def.label)}</div>
         <h2 class="title voxel-red">Quit Run?</h2>
-        <p class="subtitle">Your rewards, run time and this attempt will be lost. Unlocked levels stay saved.</p>
+        <p class="subtitle">Your rewards, run time and this attempt will be lost.</p>
         <div class="btn-row">
           <button class="btn primary" data-action="resume">Keep Playing</button>
           <button class="btn danger" data-action="menu">Quit Run</button>
@@ -587,13 +745,22 @@ export class HUD {
   }
 
   showTransition(def) {
+    const eyebrow = def.schoolName
+      ? `THE DOOR OPENS · ${esc(def.schoolName.toUpperCase())}`
+      : 'THE DOOR OPENS';
+    const sub = def.roomCount
+      ? `ROOM ${def.roomIndex + 1}/${def.roomCount} · ${esc(def.name)}`
+      : esc(def.label);
+    const note = def.connect?.to
+      ? `Connected to ${esc(def.connect.to.name)}`
+      : 'The final door opens';
     this.openScreen(`
       <div class="transition-screen">
         <div class="transition-door"><span></span><span></span></div>
-        <div class="transition-eyebrow">THE DOOR OPENS</div>
+        <div class="transition-eyebrow">${eyebrow}</div>
         <h2 class="transition-title">${esc(def.name)}</h2>
-        <p class="transition-sub">${esc(def.label)}</p>
-        <p class="transition-note">Top view opens inside.</p>
+        <p class="transition-sub">${sub}</p>
+        <p class="transition-note">${note}</p>
       </div>
     `);
     this.screenEl.classList.add('blackout');
@@ -631,11 +798,17 @@ export class HUD {
           .map((r) => `<span class="reward-chip">${esc(r.short)}${r.count > 1 ? ` ×${r.count}` : ''}</span>`)
           .join('')
       : '<span class="reward-none">No rewards</span>';
+    const character = stats.character;
+    const studentLine = character
+      ? `<div class="run-seed run-student">${esc(character.name)} · ${esc(character.type)} · ${esc(character.year)} · Good at ${esc(character.goodAt)}</div>`
+      : '';
+    const schoolName = stats.schoolName || 'school';
+    const who = character ? `${esc(character.name)}` : 'You';
     this.openScreen(`
       <div class="panel wide">
-        <div class="eyebrow">The Principal Is Beaten</div>
+        <div class="eyebrow">${esc(stats.schoolName ? `${stats.schoolName} · Escaped` : 'The Principal Is Beaten')}</div>
         <h2 class="title voxel-gold">You Escaped School!</h2>
-        <p class="subtitle">You crawled under desks, climbed the cabinets, slipped out of the flag ceremony, and got past the Principal. The bell hasn't even rung yet.</p>
+        <p class="subtitle">${who} crawled under desks, climbed the cabinets, slipped out of the flag ceremony, and got past the Principal at <strong>${esc(schoolName)}</strong>. The bell hasn't even rung yet.</p>
         <div class="stats">
           <div class="stat"><div class="stat-val">${esc(rank)}</div><div class="stat-label">Rank</div></div>
           <div class="stat"><div class="stat-val">${Math.round(time)}s</div><div class="stat-label">Run Time</div></div>
@@ -645,6 +818,7 @@ export class HUD {
         </div>
         ${medalsHtml}
         ${seedText}
+        ${studentLine}
         <div class="reward-active"><span class="reward-active-label">BUILD</span>${rewards}</div>
         <div class="btn-row">
           <button class="btn primary" data-action="again">Play Again</button>

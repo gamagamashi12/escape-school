@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { rankFor, isBetterRank, formatTime, normalizeProgress, medalsFor } from './run.js';
+import {
+  rankFor,
+  isBetterRank,
+  formatTime,
+  normalizeProgress,
+  normalizeSchoolProgress,
+  recordSchoolClear,
+  medalsFor,
+} from './run.js';
 
 describe('run ranking', () => {
   it('awards S only for a clean fast run', () => {
@@ -71,5 +79,46 @@ describe('progress and formatting', () => {
   it('formats times', () => {
     expect(formatTime(45)).toBe('45s');
     expect(formatTime(125)).toBe('2:05');
+  });
+
+  it('normalizes per-school progress records', () => {
+    expect(normalizeSchoolProgress(null)).toEqual({ schools: {} });
+    expect(
+      normalizeSchoolProgress({
+        schools: {
+          'maple-grove': { cleared: true, bestRank: 'S', bestTime: 120.5 },
+          broken: null,
+          weird: { bestRank: 'Z', bestTime: -4 },
+        },
+      })
+    ).toEqual({
+      schools: {
+        'maple-grove': { cleared: true, bestRank: 'S', bestTime: 120.5 },
+        weird: { cleared: false, bestRank: null, bestTime: null },
+      },
+    });
+  });
+
+  it('records school clears and keeps the best rank and time', () => {
+    let progress = normalizeSchoolProgress(null);
+    progress = recordSchoolClear(progress, 'cedar-ridge', { rank: 'B', time: 300 });
+    expect(progress.schools['cedar-ridge']).toEqual({
+      cleared: true,
+      bestRank: 'B',
+      bestTime: 300,
+    });
+    progress = recordSchoolClear(progress, 'cedar-ridge', { rank: 'A', time: 350 });
+    expect(progress.schools['cedar-ridge']).toEqual({
+      cleared: true,
+      bestRank: 'A',
+      bestTime: 300,
+    });
+    progress = recordSchoolClear(progress, 'cedar-ridge', { rank: 'S', time: 210 });
+    expect(progress.schools['cedar-ridge']).toEqual({
+      cleared: true,
+      bestRank: 'S',
+      bestTime: 210,
+    });
+    expect(progress.schools.other).toBeUndefined();
   });
 });
